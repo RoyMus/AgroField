@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 vite.config.ts.timestamp-1753095291708-0a1bb49b08dde.mjs
 .env
+
+# Voice detector files, copied from node_modules by scripts/copy-vad-assets.mjs
+public/vad/

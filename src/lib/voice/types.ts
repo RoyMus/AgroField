@@ -1,0 +1,38 @@
+import type { CommandName, CommandWords } from './commands';
+
+export interface VoiceRecordingConfig {
+  speechLang: string;
+  numberWords: { [word: string]: string };
+  decimalWord: string;
+  commands: CommandWords;
+}
+
+export type VoiceResult =
+  | { kind: 'command'; command: CommandName; rest: string }
+  | { kind: 'number'; value: string }
+  | { kind: 'text'; text: string };
+
+export interface UseVoiceRecordingReturn {
+  isRecording: boolean;
+  startRecording: () => Promise<void>;
+  stopRecording: () => Promise<void>;
+  /**
+   * Error code: a SpeechRecognition error ('not-allowed', 'service-not-allowed',
+   * 'network', ...), 'unsupported' when the browser has no speech API, or
+   * 'stalled' when the engine keeps stopping without saying why, or
+   * 'no-input' when nothing was heard since voice mode started (still listening).
+   * The Whisper engine adds 'transcribe-unavailable' (server not set up),
+   * 'rate-limited' (free quota used up for now) and 'interrupted' (the
+   * microphone was taken away, e.g. by a phone call).
+   */
+  error: string | null;
+  /** Live, not-yet-final transcript. */
+  interim: string;
+  /** True only while the engine is actually capturing speech (not between sessions). */
+  isListening: boolean;
+  /** Speech was captured and is being transcribed (server engine only). */
+  isProcessing: boolean;
+  /** The last final transcript, so the user can see what was heard. */
+  lastHeard: { text: string; at: number } | null;
+  onResult: (callback: (result: VoiceResult) => void) => void;
+}

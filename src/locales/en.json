@@ -103,7 +103,8 @@
       "Save \\ Done",
       "Delete",
       "Stop"
-    ]
+    ],
+    "processing": "Processing…"
   },
   "fetch": {
     "errorTitle": "Error",
@@ -129,6 +130,9 @@
     "language-not-supported": "Voice input in this language isn't available on this device. On iPhone, add the language's keyboard (Settings → General → Keyboard → Keyboards) and enable Dictation.",
     "generic": "Speech recognition error: {{code}}",
     "stalled": "Voice input keeps stopping. This usually means microphone access was declined: reload the page and tap Allow when asked. If it still fails, check that Dictation is on (Settings → General → Keyboard) and the internet connection.",
-    "no-input": "We can't hear you. Make sure no Bluetooth headset or car audio is connected (the mic may be routed there) and that no other app is using the microphone. On iPhone, also check Settings → General → Keyboard → Enable Dictation."
+    "no-input": "We can't hear you. Make sure no Bluetooth headset or car audio is connected (the mic may be routed there) and that no other app is using the microphone. On iPhone, also check Settings → General → Keyboard → Enable Dictation.",
+    "transcribe-unavailable": "The speech recognition service is not set up on the server yet. Contact the administrator.",
+    "rate-limited": "Too many recordings in a short time (free quota). Wait about half a minute and try again.",
+    "interrupted": "The microphone was taken away (for example by a phone call). Tap the microphone again to continue."
   }
 }

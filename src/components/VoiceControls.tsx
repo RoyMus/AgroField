@@ -11,6 +11,8 @@ interface VoiceControlsProps {
   interimTranscript?: string;
   isDraft?: boolean;
   isListening?: boolean;
+  /** An utterance is being transcribed (Whisper engine). */
+  isProcessing?: boolean;
   lastHeard?: { text: string; at: number } | null;
   onStartRecording: () => Promise<void>;
   onStopRecording: () => Promise<void>;
@@ -20,7 +22,7 @@ const LAST_HEARD_VISIBLE_MS = 4000;
 const DEBUG_TAPS = 5;
 const DEBUG_TAP_WINDOW_MS = 3000;
 
-const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, lastHeard, onStartRecording, onStopRecording }: VoiceControlsProps) => {
+const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, isProcessing, lastHeard, onStartRecording, onStopRecording }: VoiceControlsProps) => {
   const { t } = useTranslation();
   const phrases: string[] = t('voice.examples', { returnObjects: true }) as string[];
   const [currentExample, setCurrentExample] = useState(phrases[0]);
@@ -100,7 +102,13 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, l
           </div>
         )}
 
-        {isRecording && !interimTranscript && showLastHeard && lastHeard && (
+        {isRecording && isProcessing && !interimTranscript && (
+          <div className="text-center text-gray-400 italic text-sm max-w-xs">
+            {t('voice.processing')}
+          </div>
+        )}
+
+        {isRecording && !interimTranscript && !isProcessing && showLastHeard && lastHeard && (
           <div className="text-center text-gray-600 text-sm max-w-xs" dir="auto">
             {t('voice.heard')}: <span className="font-semibold">{lastHeard.text}</span>
           </div>

@@ -2,7 +2,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import { useVoiceRecording, VoiceRecordingConfig } from './useVoiceRecording';
+import { useBrowserSpeechRecording as useVoiceRecording } from './useBrowserSpeechRecording';
+import type { VoiceRecordingConfig } from '@/lib/voice/types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

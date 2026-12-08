@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchCommand, CommandWords } from './commands';
-import { classifyTranscript, joinSegments } from '@/hooks/useVoiceRecording';
+import { classifyTranscript, joinSegments } from './classify';
 
 const he: CommandWords = {
   skip: ['דלג', 'הבא'],
