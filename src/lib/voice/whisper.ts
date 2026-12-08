@@ -18,7 +18,9 @@ export const SAMPLE_RATE = 16000;
  */
 export const buildPrompt = (commands: CommandWords): string => {
   const words = [commands.skip, commands.back, commands.delete, commands.save, commands.stop].flat();
-  return `${words.join(', ')}. 12, 7.5, 0.25, 140.`;
+  // Numbers as separate sentences, not a comma list: with "12, 7.5, ..."
+  // Whisper wrote 1.235 as "12, 3, 5" (field log).
+  return `${words.join(', ')}. 7.5. 1.235. 0.25. 140.`;
 };
 
 /** Phrases Whisper invents for silence or noise (learned from subtitles). */
