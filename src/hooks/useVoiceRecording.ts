@@ -19,6 +19,6 @@ export const useVoiceRecording = (config: VoiceRecordingConfig): UseVoiceRecordi
   // Chosen once per mount; both engines stay idle unless started.
   const [engine] = useState(getVoiceEngine);
   const browser = useBrowserSpeechRecording(config);
-  const whisper = useWhisperRecording(config);
+  const whisper = useWhisperRecording(config, { preload: engine === 'whisper' });
   return engine === 'whisper' ? whisper : browser;
 };
