@@ -48,6 +48,8 @@ export const cleanTranscript = (result: TranscriptResult): string | null => {
   // Whisper writes 1250 as "1,250"; the number parser would read 1.250.
   text = text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
   if (!/[\p{L}\p{N}]/u.test(text)) return null;
+  // Whisper ends sentences with punctuation; a field value shouldn't have it.
+  text = text.replace(/[.,!?;:\u2026\u05C3]+$/u, '').trim();
   // The usual Whisper rule for "this was silence".
   if (result.noSpeechProb > 0.6 && result.avgLogprob < -1) return null;
   if (HALLUCINATION_SET.has(normalizeForCompare(text))) return null;

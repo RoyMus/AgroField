@@ -15,12 +15,14 @@ const heConfig = {
 
 describe('cleanTranscript', () => {
   it('keeps normal speech', () => {
-    expect(cleanTranscript(result('שמונה.'))).toBe('שמונה.');
+    expect(cleanTranscript(result('שמונה.'))).toBe('שמונה');
+    expect(cleanTranscript(result('העלים צהובים.'))).toBe('העלים צהובים');
+    expect(cleanTranscript(result('7.5.'))).toBe('7.5');
     expect(cleanTranscript(result(' 7.5 '))).toBe('7.5');
   });
   it('removes thousands separators', () => {
     expect(cleanTranscript(result('1,250'))).toBe('1250');
-    expect(cleanTranscript(result('1,250,000.'))).toBe('1250000.');
+    expect(cleanTranscript(result('1,250,000.'))).toBe('1250000');
     expect(cleanTranscript(result('3,5'))).toBe('3,5');
   });
   it('converts Thai digits', () => {

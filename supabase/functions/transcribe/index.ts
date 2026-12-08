@@ -24,7 +24,8 @@ const corsHeaders = {
 };
 
 const GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
-const MODEL = "whisper-large-v3-turbo";
+// The full model: noticeably more accurate in Hebrew than the turbo one.
+const MODEL = "whisper-large-v3";
 // 16 kHz, 16-bit mono WAV is 32 KB per second: this allows ~30 s.
 const MAX_BYTES = 1_000_000;
 const LANGUAGES = new Set(["he", "en", "th"]);

@@ -116,7 +116,7 @@ describe('useWhisperRecording', () => {
     await flush(300);
     expect(results).toEqual([{ kind: 'number', value: '8' }]);
     expect(hook.isProcessing).toBe(false);
-    expect(hook.lastHeard?.text).toBe('שמונה.');
+    expect(hook.lastHeard?.text).toBe('שמונה');
   });
 
   it('delivers in the order spoken even if replies come back out of order', async () => {

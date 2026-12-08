@@ -27,14 +27,21 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
 const ASSET_PATH = '/vad/';
 // Keep the mic open this long after voice mode is turned off.
 const RELEASE_AFTER_MS = 60_000;
-// Utterance detection. A short end-of-speech pause keeps number entry quick.
+// Utterance detection. Thresholds are the library's defaults for Silero v5
+// (stricter ones missed most words on an iPhone, whose voice processing
+// makes speech quiet). Generous padding before the detected start keeps the
+// beginning of words; a short end-of-speech pause keeps number entry quick;
+// a low minimum lets short words ("הבא", "די") through.
 const VAD_OPTIONS = {
-  positiveSpeechThreshold: 0.5,
-  negativeSpeechThreshold: 0.35,
+  positiveSpeechThreshold: 0.3,
+  negativeSpeechThreshold: 0.25,
   redemptionMs: 700,
-  preSpeechPadMs: 300,
-  minSpeechMs: 200,
+  preSpeechPadMs: 600,
+  minSpeechMs: 90,
 };
+// While listening, log the mic level and the detector's highest speech
+// probability this often (diagnostics: "it doesn't hear me").
+const LEVEL_LOG_MS = 4000;
 // Longer clips are dropped (constant noise, not dictation): the server takes ~30 s.
 const MAX_CLIP_SECONDS = 25;
 // After a read-back ends, wait this long before listening again (echo tail).
@@ -74,6 +81,9 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
 
   const s = useRef({
     wanted: false,            // voice mode is on (user intent)
+    levelPeak: 0,             // loudest sample since the last level log
+    levelProb: 0,             // highest speech probability since then
+    levelLoggedAt: 0,
     muted: false,             // the app is speaking (read-back): ignore input
     unmuteTimer: null as ReturnType<typeof setTimeout> | null,
     ctx: null as AudioContext | null,
@@ -104,7 +114,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.ctx = null;
       setIsListening(false);
       vad?.destroy().catch(() => { /* already gone */ });
-      stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+      stream?.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
       ctx?.close().catch(() => { /* already closed */ });
     };
 
@@ -182,6 +192,9 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         s.stream = stream;
         stream.getAudioTracks().forEach(track => {
           // The mic was taken away (phone call, another app, OS).
+          // iOS mutes the track when something else takes the audio input.
+          track.onmute = () => voiceLog('mic track muted (by the system)');
+          track.onunmute = () => voiceLog('mic track unmuted');
           track.onended = () => {
             if (s.stream !== stream) return;
             voiceLog('mic track ended');
@@ -207,6 +220,23 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
             ort.env.wasm.numThreads = 1;
           },
           onSpeechEnd: (audio) => { if (s.wanted && !s.muted) onClip(audio); },
+          onVADMisfire: () => { if (s.wanted && !s.muted) voiceLog('speech too short, ignored'); },
+          onFrameProcessed: (probs, frame) => {
+            if (!s.wanted || s.muted) return;
+            let peak = s.levelPeak;
+            for (let i = 0; i < frame.length; i++) {
+              const v = Math.abs(frame[i]);
+              if (v > peak) peak = v;
+            }
+            s.levelPeak = peak;
+            if (probs.isSpeech > s.levelProb) s.levelProb = probs.isSpeech;
+            const now = Date.now();
+            if (now - s.levelLoggedAt < LEVEL_LOG_MS) return;
+            if (s.levelLoggedAt) voiceLog(`level: peak ${s.levelPeak.toFixed(3)}, speech ${s.levelProb.toFixed(2)}`);
+            s.levelLoggedAt = now;
+            s.levelPeak = 0;
+            s.levelProb = 0;
+          },
         });
         if (s.stream !== stream) {
           // Released while loading.
@@ -214,7 +244,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
           return;
         }
         s.vad = vad;
-        voiceLog(`detector ready (audio ${ctx.sampleRate} Hz, ${ctx.state})`);
+        const settings = stream.getAudioTracks()[0]?.getSettings?.() ?? {};
+        voiceLog(`detector ready (audio ${ctx.sampleRate} Hz, ${ctx.state}; mic ${JSON.stringify(settings)})`);
         if (s.wanted) await resume();
         else scheduleRelease();
       } catch (e) {
