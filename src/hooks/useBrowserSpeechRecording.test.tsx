@@ -259,8 +259,11 @@ describe('useVoiceRecording', () => {
     const emit = (r: FakeRecognition, segs: [string, boolean][]) =>
       r.onresult?.({ resultIndex: 0, results: segs.map(([t, fin]) => Object.assign([{ transcript: t, confidence: 1 }], { isFinal: fin })) });
 
-    beforeEach(() => { localStorage.setItem('voiceContinuous', '1'); });
-    afterEach(() => { localStorage.removeItem('voiceContinuous'); });
+    // Continuous mode is chosen on iOS.
+    beforeEach(() => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)');
+    });
+    afterEach(() => { vi.restoreAllMocks(); });
 
     it('uses one session and delivers each phrase after a pause, without ending it', async () => {
       await run(() => { hook.startRecording(); });

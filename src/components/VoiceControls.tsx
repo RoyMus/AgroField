@@ -2,9 +2,7 @@
 import { Button } from "@/components/ui/button";
 import { Mic, Square, Volume2, VolumeX } from "lucide-react";
 import { useReadBack, setReadBackEnabled } from "@/lib/voice/readBack";
-import { useState, useEffect, useRef } from "react";
-import VoiceDebugPanel from "@/components/VoiceDebugPanel";
-import { isVoiceDebugEnabled, setVoiceDebugEnabled } from "@/lib/voice/debugLog";
+import { useState, useEffect } from "react";
 import { useTranslation } from 'react-i18next';
 
 interface VoiceControlsProps {
@@ -22,8 +20,6 @@ interface VoiceControlsProps {
 }
 
 const LAST_HEARD_VISIBLE_MS = 4000;
-const DEBUG_TAPS = 5;
-const DEBUG_TAP_WINDOW_MS = 3000;
 
 const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, isProcessing, canReadBack, lastHeard, onStartRecording, onStopRecording }: VoiceControlsProps) => {
   const { t } = useTranslation();
@@ -31,24 +27,6 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
   const [currentExample, setCurrentExample] = useState(phrases[0]);
   const [showLastHeard, setShowLastHeard] = useState(false);
   const readBack = useReadBack();
-
-  // Hidden: 5 quick taps on the listening indicator, the hint text or the build
-  // id toggle the voice log. Counted on pointerdown with touch-action:
-  // manipulation, because iOS turns quick taps into double-tap zoom and drops clicks.
-  const tapsRef = useRef<number[]>([]);
-  const handleDebugTap = () => {
-    const now = Date.now();
-    tapsRef.current = [...tapsRef.current.filter(t => now - t < DEBUG_TAP_WINDOW_MS), now];
-    if (tapsRef.current.length >= DEBUG_TAPS) {
-      tapsRef.current = [];
-      setVoiceDebugEnabled(!isVoiceDebugEnabled());
-    }
-  };
-
-  // TEMPORARY: upload the voice log to Supabase while we debug voice input.
-  useEffect(() => {
-    import('@/lib/voice/voiceLogUpload').then(m => m.startVoiceLogUpload()).catch(() => {});
-  }, []);
 
   // Briefly show what was heard so misrecognitions are visible
   useEffect(() => {
@@ -107,7 +85,7 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
         )}
 
         {isRecording && (
-          <div className="flex items-center gap-2 text-sm font-medium select-none touch-manipulation" onPointerDown={handleDebugTap}>
+          <div className="flex items-center gap-2 text-sm font-medium">
             <span
               className={`inline-block w-2.5 h-2.5 rounded-full ${
                 isListening ? 'bg-green-500 animate-pulse' : 'bg-amber-400'
@@ -149,15 +127,9 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
           </div>
         )}
 
-        <div className="text-center text-gray-600 text-sm max-w-xs select-none touch-manipulation" onPointerDown={handleDebugTap}>
+        <div className="text-center text-gray-600 text-sm max-w-xs">
           {isRecording ? t('voice.stopVoice') : t('voice.startVoice')}
         </div>
-
-        <div className="text-[10px] text-gray-300 select-none touch-manipulation" dir="ltr" onPointerDown={handleDebugTap}>
-          build {typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev'}
-        </div>
-
-        <VoiceDebugPanel />
       </div>
     </div>
   );

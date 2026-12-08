@@ -2,7 +2,6 @@
  * Reads text aloud with the browser's speech synthesis (read-back of recorded
  * values and column names).
  */
-import { voiceLog } from './debugLog';
 
 export type SpeakResult = 'played' | 'failed' | 'replaced';
 
@@ -48,7 +47,6 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
     return;
   }
   window.speechSynthesis.cancel();
-  voiceLog(`TTS speak "${text}"`);
 
   const utterance = new SpeechSynthesisUtterance(text);
   // Always set the language so the engine never falls back to an English voice.
@@ -72,16 +70,14 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
 
   const startTimer = setTimeout(() => {
     if (started || window.speechSynthesis.speaking) return;
-    voiceLog('TTS did not start');
     finish('failed');
   }, START_TIMEOUT_MS);
   // Generous bound on speaking time, in case onend never comes.
-  const safetyTimer = setTimeout(() => { voiceLog('TTS safety timeout'); finish('played'); }, 5000 + text.length * 150);
+  const safetyTimer = setTimeout(() => finish('played'), 5000 + text.length * 150);
 
-  utterance.onstart = () => { started = true; voiceLog('TTS onstart'); onStart?.(); };
-  utterance.onend = () => { voiceLog('TTS onend'); finish('played'); };
+  utterance.onstart = () => { started = true; onStart?.(); };
+  utterance.onend = () => finish('played');
   utterance.onerror = (e) => {
-    voiceLog(`TTS error: ${e.error}`);
     // "interrupted"/"canceled": another utterance or stopSpeaking() took over.
     finish(e.error === 'interrupted' || e.error === 'canceled' ? 'replaced' : 'failed');
   };
