@@ -34,7 +34,7 @@ const Index = () => {
           <LanguageSwitcher />
         </div>
         <div className="flex items-center justify-center min-h-[80vh]">
-          <div className="text-center space-y-8 max-w-4xl">
+          <div className="text-center space-y-8 max-w-4xl w-full min-w-0">
             <div className="space-y-6">
               <div className="flex items-center justify-center space-x-4 mb-6">
                 <div className="w-12 h-12 bg-blue-500 rounded-lg flex items-center justify-center">

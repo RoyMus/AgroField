@@ -189,11 +189,12 @@ const GoogleDriveFilePicker = () => {
           <DropdownMenuTrigger asChild>
             <Button
               size="lg"
-              className="bg-white hover:bg-gray-50 text-gray-700 border-2 border-gray-300 shadow-lg text-lg px-8 py-6 rounded-xl transition-all duration-300 hover:shadow-xl min-w-[300px]"
+              className="bg-white hover:bg-gray-50 text-gray-700 border-2 border-gray-300 shadow-lg text-lg px-8 py-6 rounded-xl transition-all duration-300 hover:shadow-xl min-w-[300px] max-w-full"
             >
-              <div className="flex items-center justify-between w-full">
-                <div className="flex items-center space-x-3">
-                  <Sheet className="h-5 w-5 text-green-600" />
+              {/* min-w-0 lets a long file name shorten with "…" instead of widening the page */}
+              <div className="flex items-center justify-between w-full min-w-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Sheet className="h-5 w-5 text-green-600 flex-shrink-0" />
                   <span className="truncate">
                     {selectedFile ? selectedFile.name : t('files.selectFile')}
                   </span>
