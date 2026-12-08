@@ -6,18 +6,49 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** Stand-in for MicVAD: tests call speak() to hand over an utterance. */
-const vadState = vi.hoisted(() => ({
-  instances: [] as Array<{ started: number; paused: number; destroyed: boolean; speak: (n?: number) => void }>,
-}));
+/**
+ * Stand-in for MicVAD, behaving like the library: the first start() takes
+ * getStream(), later ones resumeStream(); pause() calls pauseStream(). While
+ * listening it reports a frame of mic noise every 100 ms (mic: 'live'), of
+ * digital silence ('silent'), or nothing ('dead'). speak() hands over an
+ * utterance.
+ */
+type FakeVad = {
+  started: number; paused: number; destroyed: boolean; listening: boolean;
+  mic: 'live' | 'silent' | 'dead';
+  speak: (n?: number) => void;
+};
+const vadState = vi.hoisted(() => ({ instances: [] as FakeVad[] }));
 vi.mock('@ricky0123/vad-web', () => ({
   MicVAD: {
-    new: async (opts: { onSpeechEnd: (a: Float32Array) => void }) => {
+    new: async (opts: {
+      onSpeechEnd: (a: Float32Array) => void;
+      onFrameProcessed: (p: { isSpeech: number; notSpeech: number }, f: Float32Array) => void;
+      getStream: () => Promise<unknown>;
+      pauseStream: (s: unknown) => Promise<void>;
+      resumeStream: (s: unknown) => Promise<unknown>;
+    }) => {
+      let stream: unknown = null;
+      let timer: ReturnType<typeof setInterval> | null = null;
       const vad = {
-        started: 0, paused: 0, destroyed: false,
-        start: async () => { vad.started++; },
-        pause: async () => { vad.paused++; },
-        destroy: async () => { vad.destroyed = true; },
+        started: 0, paused: 0, destroyed: false, listening: false, mic: 'live' as FakeVad['mic'],
+        start: async () => {
+          if (vad.listening) return;
+          vad.listening = true;
+          stream = vad.started++ === 0 ? await opts.getStream() : await opts.resumeStream(stream);
+          timer = setInterval(() => {
+            if (vad.mic === 'dead') return;
+            opts.onFrameProcessed({ isSpeech: 0.01, notSpeech: 0.99 }, new Float32Array(512).fill(vad.mic === 'live' ? 0.01 : 0));
+          }, 100);
+        },
+        pause: async () => {
+          if (!vad.listening) return;
+          vad.listening = false;
+          vad.paused++;
+          if (timer) clearInterval(timer);
+          await opts.pauseStream(stream);
+        },
+        destroy: async () => { vad.destroyed = true; if (timer) clearInterval(timer); },
         speak: (samples = 16000) => opts.onSpeechEnd(new Float32Array(samples)),
       };
       vadState.instances.push(vad);
@@ -135,14 +166,14 @@ describe('useWhisperRecording', () => {
     expect(results).toEqual([]);
   });
 
-  it('turning off and on again reuses the open mic', async () => {
+  it('turning off closes the mic; on again opens a fresh one with the detector still loaded', async () => {
     await startVoice();
     await act(async () => { await hook.stopRecording(); });
     expect(hook.isRecording).toBe(false);
-    expect(vadState.instances[0].paused).toBe(1);
+    expect(tracks[0].stop).toHaveBeenCalled();
     await flush(5000);
     await startVoice();
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(vadState.instances).toHaveLength(1);
     expect(vadState.instances[0].started).toBe(2);
     expect(hook.isListening).toBe(true);
@@ -159,11 +190,10 @@ describe('useWhisperRecording', () => {
     expect(hook.isListening).toBe(true);
   });
 
-  it('releases the mic a minute after voice mode is turned off', async () => {
+  it('unloads the detector a minute after voice mode is turned off', async () => {
     await startVoice();
     await act(async () => { await hook.stopRecording(); });
     await flush(60_000);
-    expect(tracks[0].stop).toHaveBeenCalled();
     expect(vadState.instances[0].destroyed).toBe(true);
     await startVoice();
     expect(getUserMedia).toHaveBeenCalledTimes(2);
@@ -235,11 +265,13 @@ describe('useWhisperRecording', () => {
     expect(results).toEqual([{ kind: 'number', value: '3' }]);
   });
 
-  it('mutes input while the app speaks, without touching the mic', async () => {
+  it('closes the mic while the app speaks and listens on a fresh one after', async () => {
     await startVoice();
     const vad = vadState.instances[0];
     act(() => hook.setMuted!(true));
+    await flush();
     expect(vad.paused).toBe(1);
+    expect(tracks[0].stop).toHaveBeenCalled();
     expect(hook.isListening).toBe(false);
     act(() => vad.speak()); // the read-back itself
     await flush(10);
@@ -249,9 +281,12 @@ describe('useWhisperRecording', () => {
     expect(vad.started).toBe(1); // not yet: echo tail
     await flush(100);
     expect(vad.started).toBe(2);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(hook.isListening).toBe(true);
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
-    expect(tracks[0].stop).not.toHaveBeenCalled();
+    // ...and stays listening (the watchdog sees audio).
+    await flush(10_000);
+    expect(hook.isListening).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
   });
 
   it('mute then mute again before unmuting stays muted', async () => {
@@ -272,9 +307,49 @@ describe('useWhisperRecording', () => {
     expect(hook.isListening).toBe(false);
   });
 
-  it('a phone call taking the mic stops voice mode', async () => {
+  it('reopens the mic when it delivers only silence', async () => {
+    await startVoice();
+    vadState.instances[0].mic = 'silent';
+    await flush(2000);
+    expect(getUserMedia).toHaveBeenCalledTimes(1); // brief silence is fine
+    await flush(1500);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    vadState.instances[0].mic = 'live'; // the fresh mic works
+    expect(hook.isListening).toBe(true);
+    await flush(10_000);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(hook.isRecording).toBe(true);
+  });
+
+  it('reopens the mic when audio stops coming, and asks for a tap if that does not help', async () => {
+    await startVoice();
+    vadState.instances[0].mic = 'dead';
+    await flush(4000);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(hook.isRecording).toBe(true);
+    await flush(10_000);
+    expect(hook.isRecording).toBe(false);
+    expect(hook.error).toBe('interrupted');
+    // A tap starts over and works.
+    await startVoice();
+    vadState.instances.at(-1)!.mic = 'live';
+    await flush(5000);
+    expect(hook.isListening).toBe(true);
+  });
+
+  it('a phone call taking the mic: tries a fresh mic', async () => {
     await startVoice();
     act(() => tracks[0].onended?.());
+    await flush();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(hook.isRecording).toBe(true);
+  });
+
+  it('a phone call taking the mic for good stops voice mode', async () => {
+    await startVoice();
+    getUserMedia.mockRejectedValue(Object.assign(new Error('busy'), { name: 'NotReadableError' }));
+    act(() => tracks[0].onended?.());
+    await flush();
     expect(hook.isRecording).toBe(false);
     expect(hook.error).toBe('interrupted');
   });
