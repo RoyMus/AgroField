@@ -210,6 +210,15 @@ describe('useWhisperRecording', () => {
     expect(results).toEqual([{ kind: 'number', value: '5' }]);
   });
 
+  it('turns off and asks to sign in again when the server rejects the sign-in', async () => {
+    await startVoice();
+    server.replies.push(() => Promise.reject(new TranscribeError('unauthorized')));
+    act(() => vadState.instances[0].speak());
+    await flush(10);
+    expect(hook.error).toBe('signed-out');
+    expect(hook.isRecording).toBe(false);
+  });
+
   it('pauses sending while rate limited', async () => {
     await startVoice();
     server.replies.push(() => Promise.reject(new TranscribeError('rate-limited', 10)));
@@ -224,6 +233,43 @@ describe('useWhisperRecording', () => {
     act(() => vadState.instances[0].speak());
     await flush(10);
     expect(results).toEqual([{ kind: 'number', value: '3' }]);
+  });
+
+  it('mutes input while the app speaks, without touching the mic', async () => {
+    await startVoice();
+    const vad = vadState.instances[0];
+    act(() => hook.setMuted!(true));
+    expect(vad.paused).toBe(1);
+    expect(hook.isListening).toBe(false);
+    act(() => vad.speak()); // the read-back itself
+    await flush(10);
+    expect(server.calls).toBe(0);
+    act(() => hook.setMuted!(false));
+    await flush(100);
+    expect(vad.started).toBe(1); // not yet: echo tail
+    await flush(100);
+    expect(vad.started).toBe(2);
+    expect(hook.isListening).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(tracks[0].stop).not.toHaveBeenCalled();
+  });
+
+  it('mute then mute again before unmuting stays muted', async () => {
+    await startVoice();
+    act(() => { hook.setMuted!(true); hook.setMuted!(false); hook.setMuted!(true); });
+    await flush(500);
+    expect(vadState.instances[0].started).toBe(1);
+    expect(hook.isListening).toBe(false);
+  });
+
+  it('turning voice off during a read-back keeps it off after', async () => {
+    await startVoice();
+    act(() => hook.setMuted!(true));
+    await act(async () => { await hook.stopRecording(); });
+    act(() => hook.setMuted!(false));
+    await flush(500);
+    expect(vadState.instances[0].started).toBe(1);
+    expect(hook.isListening).toBe(false);
   });
 
   it('a phone call taking the mic stops voice mode', async () => {

@@ -5,6 +5,11 @@ export interface VoiceRecordingConfig {
   numberWords: { [word: string]: string };
   decimalWord: string;
   commands: CommandWords;
+  /**
+   * The signed-in user's Google access token, refreshed if expired (or always
+   * with forceRefresh). The speech server only serves signed-in users.
+   */
+  getAuthToken?: (forceRefresh?: boolean) => Promise<string | null>;
 }
 
 export type VoiceResult =
@@ -22,6 +27,7 @@ export interface UseVoiceRecordingReturn {
    * 'stalled' when the engine keeps stopping without saying why, or
    * 'no-input' when nothing was heard since voice mode started (still listening).
    * The Whisper engine adds 'transcribe-unavailable' (server not set up),
+   * 'signed-out' (the speech server didn't accept the Google sign-in),
    * 'rate-limited' (free quota used up for now) and 'interrupted' (the
    * microphone was taken away, e.g. by a phone call).
    */
@@ -35,4 +41,9 @@ export interface UseVoiceRecordingReturn {
   /** The last final transcript, so the user can see what was heard. */
   lastHeard: { text: string; at: number } | null;
   onResult: (callback: (result: VoiceResult) => void) => void;
+  /**
+   * Mutes input while the app speaks (read-back), without touching the mic.
+   * Null when the engine can't do it safely (Web Speech): no read-back then.
+   */
+  setMuted: ((muted: boolean) => void) | null;
 }

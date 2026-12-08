@@ -368,5 +368,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     lastHeard,
     isProcessing: false,
     onResult,
+    // Speaking while this engine listens is what left iOS deaf: no read-back.
+    setMuted: null,
   };
 };

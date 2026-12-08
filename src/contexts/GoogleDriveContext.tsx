@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/integrations/supabase/client';
 import { ModifiedSheet, createModifiedSheet, getValue } from '@/types/cellTypes';
@@ -28,6 +28,11 @@ interface GoogleDriveContextType {
   createNewSheet: (fileName: string) => Promise<{ success: boolean; url?: string; error?: string }>;
   handleSaveProgress: (newData: ModifiedSheet, refreshAll: boolean) => void;
   loadSheetByName: (sheetName: string) => Promise<void>;
+  /**
+   * A live Google access token (refreshed if expired, or always with
+   * forceRefresh), for our own server functions that check the sign-in.
+   */
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
 }
 
 const GoogleDriveContext = createContext<GoogleDriveContextType | null>(null);
@@ -198,6 +203,17 @@ export const GoogleDriveProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setIsAuthenticated(false);
       return null;
     }
+  };
+
+  // One refresh at a time, even if several callers need a token at once.
+  const refreshingRef = useRef<Promise<string | null> | null>(null);
+  const getAccessToken = async (forceRefresh = false): Promise<string | null> => {
+    const token = accessToken ?? localStorage.getItem('google_drive_token');
+    const expiresAt = parseInt(localStorage.getItem('google_drive_token_expires') || '0');
+    if (token && !forceRefresh && Date.now() < expiresAt - 60_000) return token;
+    if (!refreshToken) return forceRefresh ? null : token;
+    refreshingRef.current ??= refreshAccessToken().finally(() => { refreshingRef.current = null; });
+    return refreshingRef.current;
   };
 
   const makeApiCall = async (apiCall: (token: string) => Promise<any>, retryOnError = true): Promise<any> => {
@@ -482,6 +498,7 @@ export const GoogleDriveProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   return (
     <GoogleDriveContext.Provider value={{
+      getAccessToken,
       sheetData,
       allSheets,
       isAuthenticated,

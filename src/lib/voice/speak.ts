@@ -1,0 +1,109 @@
+/**
+ * Reads text aloud with the browser's speech synthesis (read-back of recorded
+ * values and column names).
+ */
+import { voiceLog } from './debugLog';
+
+export type SpeakResult = 'played' | 'failed' | 'replaced';
+
+interface SpeakOptions {
+  /** BCP-47 language, e.g. "he-IL". */
+  lang: string;
+  /** Voice language prefixes to fall back to, e.g. ["he", "iw"]. */
+  langPrefixes: string[];
+  /** Called once speech has actually started. */
+  onStart?: () => void;
+  /**
+   * Called exactly once: 'played' (ended or timed out while speaking),
+   * 'failed' (never started or errored) or 'replaced' (another speak() or
+   * stopSpeaking() took over).
+   */
+  onDone?: (result: SpeakResult) => void;
+}
+
+// If speech hasn't started this long after asking, it isn't going to.
+const START_TIMEOUT_MS = 1200;
+
+let active: ((result: SpeakResult) => void) | null = null;
+// Holding a reference stops Chrome from garbage-collecting the utterance
+// (a known cause of onend never firing).
+const speaking = new Set<SpeechSynthesisUtterance>();
+
+export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+const pickVoice = (lang: string, prefixes: string[]) => {
+  const voices = window.speechSynthesis.getVoices();
+  // Android reports Hebrew with the legacy code "iw".
+  const norm = (v: SpeechSynthesisVoice) => v.lang.replace('_', '-').toLowerCase();
+  return voices.find(v => norm(v) === lang.toLowerCase())
+    ?? voices.find(v => prefixes.some(p => norm(v).startsWith(p)));
+};
+
+/** Speaks text, replacing anything still being spoken. */
+export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: SpeakOptions) => {
+  // Settle the previous utterance (its end/error events are not always delivered).
+  active?.('replaced');
+  if (!canSpeak() || !text.trim()) {
+    onDone?.('failed');
+    return;
+  }
+  window.speechSynthesis.cancel();
+  voiceLog(`TTS speak "${text}"`);
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  // Always set the language so the engine never falls back to an English voice.
+  utterance.lang = lang;
+  const voice = pickVoice(lang, langPrefixes);
+  if (voice) utterance.voice = voice;
+
+  let started = false;
+  let finished = false;
+  const finish = (result: SpeakResult) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(startTimer);
+    clearTimeout(safetyTimer);
+    speaking.delete(utterance);
+    if (active === finish) active = null;
+    onDone?.(result);
+  };
+  active = finish;
+  speaking.add(utterance);
+
+  const startTimer = setTimeout(() => {
+    if (started || window.speechSynthesis.speaking) return;
+    voiceLog('TTS did not start');
+    finish('failed');
+  }, START_TIMEOUT_MS);
+  // Generous bound on speaking time, in case onend never comes.
+  const safetyTimer = setTimeout(() => { voiceLog('TTS safety timeout'); finish('played'); }, 5000 + text.length * 150);
+
+  utterance.onstart = () => { started = true; voiceLog('TTS onstart'); onStart?.(); };
+  utterance.onend = () => { voiceLog('TTS onend'); finish('played'); };
+  utterance.onerror = (e) => {
+    voiceLog(`TTS error: ${e.error}`);
+    // "interrupted"/"canceled": another utterance or stopSpeaking() took over.
+    finish(e.error === 'interrupted' || e.error === 'canceled' ? 'replaced' : 'failed');
+  };
+  window.speechSynthesis.speak(utterance);
+};
+
+/** Stops anything being spoken. */
+export const stopSpeaking = () => {
+  active?.('replaced');
+  if (canSpeak()) window.speechSynthesis.cancel();
+};
+
+/**
+ * iOS only lets a page speak after it has spoken from a tap: speak a silent
+ * utterance from the mic tap.
+ */
+export const unlockSpeech = () => {
+  if (!canSpeak()) return;
+  const u = new SpeechSynthesisUtterance(' ');
+  u.volume = 0;
+  window.speechSynthesis.speak(u);
+};
+
+// Voices load asynchronously in some browsers; touch the list early.
+if (canSpeak()) window.speechSynthesis.getVoices();

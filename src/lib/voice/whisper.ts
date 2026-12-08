@@ -43,6 +43,8 @@ export interface TranscriptResult {
  */
 export const cleanTranscript = (result: TranscriptResult): string | null => {
   let text = result.text.trim();
+  // Thai digits (๐–๙) as ASCII digits, which the number parser understands.
+  text = text.replace(/[\u0E50-\u0E59]/g, d => String(d.charCodeAt(0) - 0x0E50));
   // Whisper writes 1250 as "1,250"; the number parser would read 1.250.
   text = text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
   if (!/[\p{L}\p{N}]/u.test(text)) return null;
@@ -80,7 +82,7 @@ export const encodeWav = (samples: Float32Array, sampleRate = SAMPLE_RATE): Blob
 };
 
 export class TranscribeError extends Error {
-  constructor(public code: 'not-configured' | 'rate-limited' | 'network' | 'upstream', public retryAfter?: number) {
+  constructor(public code: 'not-configured' | 'unauthorized' | 'rate-limited' | 'network' | 'upstream', public retryAfter?: number) {
     super(code);
   }
 }
@@ -90,17 +92,40 @@ export const transcribe = async (
   samples: Float32Array,
   config: VoiceRecordingConfig,
 ): Promise<TranscriptResult> => {
+  const wav = encodeWav(samples);
+  try {
+    return await transcribeOnce(wav, config, false);
+  } catch (e) {
+    // The saved token may have expired or been revoked: refresh it once.
+    if (e instanceof TranscribeError && e.code === 'unauthorized' && config.getAuthToken) {
+      return await transcribeOnce(wav, config, true);
+    }
+    throw e;
+  }
+};
+
+const transcribeOnce = async (
+  wav: Blob,
+  config: VoiceRecordingConfig,
+  forceRefresh: boolean,
+): Promise<TranscriptResult> => {
+  const token = await config.getAuthToken?.(forceRefresh);
+  if (!token) throw new TranscribeError('unauthorized');
   const form = new FormData();
-  form.append('file', encodeWav(samples), 'speech.wav');
+  form.append('file', wav, 'speech.wav');
   form.append('language', config.speechLang.split('-')[0]);
   form.append('prompt', buildPrompt(config.commands));
 
-  const { data, error } = await supabase.functions.invoke('transcribe', { body: form });
+  const { data, error } = await supabase.functions.invoke('transcribe', {
+    body: form,
+    headers: { 'X-Google-Token': token },
+  });
   if (error) {
     if (error instanceof FunctionsHttpError) {
       let body: { error?: string; retryAfter?: number } = {};
       try { body = await (error.context as Response).json(); } catch { /* not JSON */ }
       if (body.error === 'not-configured') throw new TranscribeError('not-configured');
+      if (body.error === 'unauthorized') throw new TranscribeError('unauthorized');
       if (body.error === 'rate-limited') throw new TranscribeError('rate-limited', body.retryAfter);
       // 404: the function isn't deployed.
       if ((error.context as Response).status === 404) throw new TranscribeError('not-configured');

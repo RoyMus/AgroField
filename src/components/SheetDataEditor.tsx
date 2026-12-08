@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useVoiceRecording, VoiceResult } from "@/hooks/useVoiceRecording";
 import { parseNumber } from "@/lib/voice/hebrewNumbers";
+import { speak, stopSpeaking, unlockSpeech } from "@/lib/voice/speak";
+import { isReadBackEnabled } from "@/lib/voice/readBack";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { getData } from "@/hooks/getData";
 import ProgressStats from "./ProgressStats";
@@ -47,9 +49,15 @@ function detectValueType(value: string): 'text' | 'percent' | 'number' | null{
 }
 const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSaveProgress, copiedFileId, onFetchSheetData }: SheetDataEditorProps) => {
   const { t } = useTranslation();
-  const { speechLang, numberWords, commands, locale, timeZone } = useLang();
+  const { speechLang, numberWords, commands, ttsLangPrefix, locale, timeZone } = useLang();
+
+  // The speech server only serves signed-in users: it checks the Google token.
+  const { getAccessToken } = useGoogleDrive();
+  const getAccessTokenRef = useRef(getAccessToken);
+  getAccessTokenRef.current = getAccessToken;
 
   const voiceConfig = useMemo(() => ({
+    getAuthToken: (forceRefresh?: boolean) => getAccessTokenRef.current(forceRefresh),
     speechLang,
     numberWords,
     decimalWord: commands.decimal,
@@ -117,7 +125,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const [currentCount, setCurrentCount] = useState(1);
   const [currentValue, setCurrentValue] = useState<string>("");
   const { toast } = useToast();
-  const { isRecording, startRecording, stopRecording, error: recordingError, interim, isListening, isProcessing, lastHeard, onResult } = useVoiceRecording(voiceConfig);
+  const { isRecording, startRecording, stopRecording, error: recordingError, interim, isListening, isProcessing, lastHeard, onResult, setMuted } = useVoiceRecording(voiceConfig);
   const dataRows = sheetData.values.slice(0, commentIndex);
   // Latest values for use inside timers.
   const currentValueRef = useRef(currentValue);
@@ -488,10 +496,45 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     setIsDraft(false);
   };
 
+  // Read-back: values and column names are spoken while voice mode is on.
+  // Input is muted while speaking so the read-back isn't heard as input.
+  const isRecordingRef = useRef(isRecording);
+  isRecordingRef.current = isRecording;
+  const ttsFailuresRef = useRef(0);
+  const ttsWarnedRef = useRef(false);
+  const readAloudIdRef = useRef(0);
+  const readAloud = (text: string) => {
+    if (!isRecordingRef.current || !setMuted || !isReadBackEnabled()) return;
+    const id = ++readAloudIdRef.current;
+    setMuted(true);
+    speak(text, {
+      lang: speechLang,
+      langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
+      onDone: (result) => {
+        // A replaced read-back leaves the mic to the one that replaced it.
+        if (result === 'replaced' && id !== readAloudIdRef.current) return;
+        setMuted(false);
+        if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
+        if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
+          ttsWarnedRef.current = true;
+          toast({ title: t('voice.ttsUnavailable'), description: t('voice.ttsUnavailableDesc') });
+        }
+      },
+    });
+  };
+
+  // Set when a read-back already announced the next cell ("7.5, חנקה"), so
+  // arriving there doesn't announce it again.
+  const announcedCellRef = useRef<{ row: number; col: number } | null>(null);
+
   useEffect(() => {
     // Moving to another cell drops any pending dictation
     discardDraft();
     setCurrentValue("");
+    const announced = announcedCellRef.current;
+    announcedCellRef.current = null;
+    if (announced?.row === currentRowIndex && announced.col === currentColumnIndex) return;
+    readAloud(getValue(headers[currentColumnIndex]));
   }, [currentRowIndex, currentColumnIndex]);
 
   useEffect(() => () => clearDraftTimer(), []);
@@ -506,13 +549,19 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     setCurrentValue(value);
   };
 
-  /** Records the value in the current cell and moves on (confirmed on screen, not read aloud). */
+  /** Records the value in the current cell, moves on, and reads back the value and the next column. */
   const commitVoiceValue = (value: string) => {
     discardDraft();
     const trimmed = value.trim();
     if (!trimmed) return;
     setValueNow(trimmed);
+    const { row, col } = positionRef.current;
+    const next = getNextCell(row, col);
+    const nextName = next ? getValue(headers[next.col]) : '';
+    if (next) announcedCellRef.current = next;
     recordCurrentValue(trimmed);
+    // One read-back for the value and the next column ("7.5, חנקה טפטפת").
+    readAloud(nextName ? `${trimmed}, ${nextName}` : trimmed);
   };
 
   // Always use the latest render's closure when the silence timer fires
@@ -546,6 +595,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
           } else {
             resetCurrentCell();
           }
+          readAloud(t('voice.deleting'));
           break;
         case 'stop':
           // Keep any dictated text in the input (unsaved) so it can be saved by hand
@@ -634,7 +684,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   // Without this, a blocked microphone or disabled Dictation on iOS fails silently.
   useEffect(() => {
     if (!recordingError) return;
-    const known = ['unsupported', 'not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported', 'stalled', 'no-input', 'transcribe-unavailable', 'rate-limited', 'interrupted'];
+    const known = ['unsupported', 'not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported', 'stalled', 'no-input', 'transcribe-unavailable', 'signed-out', 'rate-limited', 'interrupted'];
     const key = known.includes(recordingError) ? recordingError : 'generic';
     toast({
       variant: 'destructive',
@@ -646,6 +696,8 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const startVoiceRecording = async () => {
     if (!isRecording) {
       console.log('Starting voice recording...');
+      // Inside the tap: iOS only allows speech once the page has spoken from a gesture.
+      if (setMuted && isReadBackEnabled()) unlockSpeech();
       await startRecording();
       toast({
         title: t('editor.recordingStarted'),
@@ -657,6 +709,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const stopVoiceRecording = async () => {
     if (isRecording) {
       console.log('Stopping voice recording...');
+      stopSpeaking();
       await stopRecording();
     }
   };
@@ -784,6 +837,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
         isDraft={isDraft}
         isListening={isListening}
         isProcessing={isProcessing}
+        canReadBack={!!setMuted}
         lastHeard={lastHeard}
         onInputChange={handleInputChange}
         onChangeToRow={handleChangeToNewRow}

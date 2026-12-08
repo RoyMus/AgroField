@@ -17,6 +17,10 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
  * Turning voice mode off only pauses the detector; the microphone is released
  * after RELEASE_AFTER_MS, so turning it back on soon after is instant and
  * never has to reopen the mic.
+ *
+ * While the app reads a value aloud it mutes input (setMuted): the detector is
+ * disconnected from the mic so the read-back isn't heard as input, but the mic
+ * itself stays open (no audio-session switching, which used to leave iOS deaf).
  */
 
 // Where scripts/copy-vad-assets.mjs puts the model, worklet and ONNX runtime.
@@ -33,6 +37,8 @@ const VAD_OPTIONS = {
 };
 // Longer clips are dropped (constant noise, not dictation): the server takes ~30 s.
 const MAX_CLIP_SECONDS = 25;
+// After a read-back ends, wait this long before listening again (echo tail).
+const UNMUTE_DELAY_MS = 150;
 // Failed requests in a row before telling the user.
 const MAX_FAILURES = 2;
 
@@ -68,6 +74,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
 
   const s = useRef({
     wanted: false,            // voice mode is on (user intent)
+    muted: false,             // the app is speaking (read-back): ignore input
+    unmuteTimer: null as ReturnType<typeof setTimeout> | null,
     ctx: null as AudioContext | null,
     stream: null as MediaStream | null,
     vad: null as MicVAD | null,
@@ -150,6 +158,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         const code = err instanceof TranscribeError ? err.code : 'network';
         voiceLog(`clip #${id} failed: ${code}`);
         if (code === 'not-configured') return fail('transcribe-unavailable');
+        if (code === 'unauthorized') return fail('signed-out');
         if (code === 'rate-limited') {
           s.rateLimitedUntil = Date.now() + ((err as TranscribeError).retryAfter ?? 20) * 1000;
           setError('rate-limited');
@@ -197,7 +206,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
             ort.env.logLevel = 'error';
             ort.env.wasm.numThreads = 1;
           },
-          onSpeechEnd: (audio) => { if (s.wanted) onClip(audio); },
+          onSpeechEnd: (audio) => { if (s.wanted && !s.muted) onClip(audio); },
         });
         if (s.stream !== stream) {
           // Released while loading.
@@ -218,13 +227,36 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       }
     };
 
+    /** Connects the detector to the mic, unless voice mode is off or muted. */
     const resume = async () => {
-      if (!s.vad || !s.ctx) return;
+      if (!s.vad || !s.ctx || !s.wanted || s.muted) return;
       if (s.ctx.state !== 'running') await s.ctx.resume().catch(() => {});
       await s.vad.start();
-      if (!s.wanted) return;
+      if (!s.wanted || s.muted) {
+        s.vad?.pause().catch(() => {});
+        return;
+      }
       setIsListening(true);
       voiceLog(`listening (audio ${s.ctx.state})`);
+    };
+
+    const setMuted = (muted: boolean) => {
+      if (s.unmuteTimer) clearTimeout(s.unmuteTimer);
+      s.unmuteTimer = null;
+      if (muted) {
+        if (!s.muted) voiceLog('mute (read-back)');
+        s.muted = true;
+        s.vad?.pause().catch(() => {});
+        setIsListening(false);
+        return;
+      }
+      if (!s.muted) return;
+      s.unmuteTimer = setTimeout(() => {
+        s.unmuteTimer = null;
+        s.muted = false;
+        voiceLog('unmute');
+        void resume();
+      }, UNMUTE_DELAY_MS);
     };
 
     const scheduleRelease = () => {
@@ -275,7 +307,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       }
     };
 
-    return { start, stop, release, onVisible };
+    return { start, stop, release, onVisible, setMuted };
   }, [s]);
 
   useEffect(() => {
@@ -305,5 +337,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     isProcessing: isRecording && pending > 0,
     lastHeard,
     onResult,
+    setMuted: ctl.setMuted,
   };
 };
