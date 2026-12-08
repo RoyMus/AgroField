@@ -1,5 +1,4 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { voiceLog } from '@/lib/voice/debugLog';
 import { classifyTranscript, joinSegments, Segment } from '@/lib/voice/classify';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
@@ -52,13 +51,8 @@ const MAX_TRANSIENT_ERRORS = 3;
  * starting a new session after the previous one ended often gives a deaf
  * session (field logs), so iOS uses a single continuous session and splits
  * phrases itself. Elsewhere one session per utterance works.
- * Override for testing: localStorage.voiceContinuous = '1' | '0'.
  */
 const shouldUseContinuousMode = (): boolean => {
-  try {
-    const override = localStorage.getItem('voiceContinuous');
-    if (override === '1' || override === '0') return override === '1';
-  } catch { /* ignore */ }
   const ua = navigator.userAgent;
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 };
@@ -88,7 +82,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
   const s = useRef({
     wanted: false,      // voice mode is on (user intent)
     rec: null as SpeechRecognition | null, // the current session's recognizer
-    session: 0,         // number of the current session (for the debug log)
     startedAt: 0,
     lastEventAt: 0,
     confirmed: false,   // current session fired onstart
@@ -114,14 +107,13 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     };
 
     /** Drops the current recognizer immediately. Not used in the normal flow. */
-    const kill = (reason: string) => {
+    const kill = () => {
       clearPhrase();
       const rec = s.rec;
       s.rec = null;
       setInterim('');
       setIsListening(false);
       if (!rec) return;
-      voiceLog(`#${s.session} kill (${reason})`);
       rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
       try { rec.abort(); } catch { /* already stopped */ }
     };
@@ -129,10 +121,9 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     /** Turns voice mode off and shows an error. */
     const fail = (code: string) => {
       console.error('Speech recognition stopped:', code);
-      voiceLog(`FAIL: ${code} (voice mode off)`);
       s.wanted = false;
       clearRestart();
-      kill('fail');
+      kill();
       setIsRecording(false);
       setError(code);
     };
@@ -143,7 +134,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     };
 
     /** Delivers what the current session heard since the last delivery. */
-    const deliverPending = (why: string) => {
+    const deliverPending = () => {
       clearPhrase();
       const words = wordsOf(s.segments);
       const from = Math.min(s.deliveredWords, words.length);
@@ -162,7 +153,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         at += n;
       }
       if (from === 0 && s.segments.length > 1) alternatives = joinSegments(s.segments);
-      voiceLog(`deliver (${why}): ${JSON.stringify(alternatives.slice(0, 3))}`);
       deliver(alternatives);
     };
 
@@ -179,11 +169,10 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       if (!rec) return;
       const lived = Date.now() - s.startedAt;
       const segments = s.segments;
-      voiceLog(`#${s.session} ended after ${lived}ms`);
       rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
       s.rec = null;
       setIsListening(false);
-      deliverPending('session ended');
+      deliverPending();
       if (!s.wanted) return;
 
       s.quickEnds = lived < QUICK_END_MS ? s.quickEnds + 1 : 0;
@@ -210,27 +199,19 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.maxAlternatives = 5;
 
       s.rec = rec;
-      s.session += 1;
       s.startedAt = s.lastEventAt = Date.now();
       s.confirmed = false;
       s.segments = [];
       s.deliveredWords = 0;
       clearPhrase();
-      const id = s.session;
-      const log = (m: string) => voiceLog(`#${id} ${m}`);
       const current = () => s.rec === rec;
-      log(`start() lang=${rec.lang} continuous=${rec.continuous}`);
 
       rec.onstart = () => {
-        log('onstart');
         if (!current()) return;
         s.confirmed = true;
         s.lastEventAt = Date.now();
         setIsListening(true);
       };
-      rec.onaudiostart = () => log('audiostart');
-      rec.onspeechstart = () => log('speechstart');
-      rec.onaudioend = () => log('audioend');
 
       rec.onresult = (event) => {
         if (!current()) return;
@@ -250,12 +231,10 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         s.segments = segments;
         const words = wordsOf(segments);
         if (s.deliveredWords > words.length) {
-          log(`transcript shrank below what was delivered (${words.length} < ${s.deliveredWords})`);
           s.deliveredWords = words.length;
         }
         const pending = words.slice(s.deliveredWords).join(' ');
         const allFinal = segments.every(p => p.isFinal);
-        log(`heard: "${pending}"${allFinal ? ' (final)' : ''}`);
         setInterim(pending);
         // In continuous mode the session doesn't end after a phrase: deliver
         // it once it is final, or once the words stop changing.
@@ -263,7 +242,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
           clearPhrase();
           if (hasContent(pending)) {
             s.phraseTimer = setTimeout(
-              () => { if (current()) deliverPending(allFinal ? 'final' : 'pause'); },
+              () => { if (current()) deliverPending(); },
               allFinal ? FINAL_SETTLE_MS : PHRASE_PAUSE_MS,
             );
           }
@@ -271,7 +250,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       };
 
       rec.onerror = (event) => {
-        log(`error: ${event.error}`);
         if (!current()) return;
         const code = event.error;
         if (FATAL_ERRORS.includes(code) || (FATAL_UNTIL_WORKING.includes(code) && !s.everWorked)) return fail(code);
@@ -287,7 +265,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       try {
         rec.start();
       } catch (e) {
-        log(`start() threw: ${e instanceof Error ? e.message : String(e)}`);
         s.rec = null;
         scheduleRestart(1000);
       }
@@ -302,11 +279,11 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       }
       const now = Date.now();
       if (!s.confirmed && now - s.startedAt > START_TIMEOUT_MS) {
-        kill('never started');
+        kill();
         startSession();
       } else if (!s.rec.continuous && now - s.lastEventAt > SILENCE_TIMEOUT_MS) {
         // (A continuous session is quiet whenever the user is; leave it.)
-        kill('no events for 30s');
+        kill();
         startSession();
       }
     };
@@ -317,9 +294,8 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         setError('unsupported');
         return;
       }
-      voiceLog('== mic tapped: voice mode ON');
       clearRestart();
-      kill('tap');
+      kill();
       Object.assign(s, { wanted: true, everWorked: false, quickEnds: 0, emptySessions: 0, transientErrors: 0 });
       setIsRecording(true);
       // start() must run synchronously in the tap handler (iOS needs the user
@@ -331,10 +307,9 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     };
 
     const stop = () => {
-      if (s.wanted) voiceLog('== voice mode OFF');
       s.wanted = false;
       clearRestart();
-      kill('stop');
+      kill();
       setIsRecording(false);
     };
 

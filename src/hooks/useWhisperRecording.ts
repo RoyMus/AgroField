@@ -1,6 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import type { MicVAD } from '@ricky0123/vad-web';
-import { voiceLog } from '@/lib/voice/debugLog';
 import { classifyTranscript } from '@/lib/voice/classify';
 import { cleanTranscript, transcribe, TranscribeError, SAMPLE_RATE } from '@/lib/voice/whisper';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
@@ -41,9 +40,6 @@ const VAD_OPTIONS = {
   preSpeechPadMs: 600,
   minSpeechMs: 90,
 };
-// While listening, log the mic level and the detector's highest speech
-// probability this often (diagnostics: "it doesn't hear me").
-const LEVEL_LOG_MS = 4000;
 // Longer clips are dropped (constant noise, not dictation): the server takes ~30 s.
 const MAX_CLIP_SECONDS = 25;
 // After a read-back ends, wait this long before listening again (echo tail).
@@ -90,9 +86,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
 
   const s = useRef({
     wanted: false,            // voice mode is on (user intent)
-    levelPeak: 0,             // loudest sample since the last level log
-    levelProb: 0,             // highest speech probability since then
-    levelLoggedAt: 0,
     listeningSince: 0,        // when the detector was last connected to a mic (0: not listening)
     lastFrameAt: 0,           // last audio frame processed
     silentSince: 0,           // start of the current run of all-silent frames (0: not silent)
@@ -107,7 +100,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     releaseTimer: null as ReturnType<typeof setTimeout> | null,
     // Transcripts are delivered in order: each clip waits for the one before.
     chain: Promise.resolve(),
-    clip: 0,
     failures: 0,
     rateLimitedUntil: 0,
   }).current;
@@ -119,9 +111,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     };
 
     /** Releases the microphone and everything built on it. */
-    const release = (why: string) => {
+    const release = () => {
       clearRelease();
-      voiceLog(`release mic (${why})`);
       const { vad, ctx } = s;
       s.vad = null;
       s.ctx = null;
@@ -136,17 +127,13 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     const attachMic = (stream: MediaStream) => {
       s.stream = stream;
       stream.getAudioTracks().forEach(track => {
-        track.onmute = () => voiceLog('mic track muted (by the system)');
-        track.onunmute = () => voiceLog('mic track unmuted');
         // The mic was taken away (phone call, another app, the OS).
         track.onended = () => {
           if (s.stream !== stream) return;
-          voiceLog('mic track ended');
-          if (s.wanted && !s.muted) void reopen('mic track ended');
+          if (s.wanted && !s.muted) void reopen();
         };
       });
       const m: MediaTrackSettings = stream.getAudioTracks()[0]?.getSettings?.() ?? {};
-      voiceLog(`mic open (${m.sampleRate ?? '?'} Hz, echo ${m.echoCancellation}, noise ${m.noiseSuppression}, gain ${m.autoGainControl})`);
       return stream;
     };
 
@@ -160,9 +147,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
 
     const fail = (code: string) => {
       console.error('Voice input stopped:', code);
-      voiceLog(`FAIL: ${code} (voice mode off)`);
       s.wanted = false;
-      release('fail');
+      release();
       setIsRecording(false);
       setError(code);
     };
@@ -175,19 +161,14 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
 
     /** One utterance from the detector: transcribe it, deliver in order. */
     const onClip = (audio: Float32Array) => {
-      const id = ++s.clip;
       const seconds = audio.length / SAMPLE_RATE;
       if (seconds > MAX_CLIP_SECONDS) {
-        voiceLog(`clip #${id} dropped: ${seconds.toFixed(1)}s is too long`);
         return;
       }
       if (Date.now() < s.rateLimitedUntil) {
-        voiceLog(`clip #${id} dropped: rate limited`);
         setError('rate-limited');
         return;
       }
-      voiceLog(`clip #${id}: ${seconds.toFixed(2)}s, sending`);
-      const sentAt = Date.now();
       setPending(n => n + 1);
       const request = transcribe(audio, configRef.current).then(
         result => ({ result, err: null as unknown }),
@@ -200,13 +181,10 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
           s.failures = 0;
           setError(e => (e === 'network' || e === 'rate-limited' ? null : e));
           const text = cleanTranscript(result);
-          voiceLog(`clip #${id} (${Date.now() - sentAt}ms): ${JSON.stringify(result.text)}`
-            + ` nsp=${result.noSpeechProb.toFixed(2)} lp=${result.avgLogprob.toFixed(2)}${text ? '' : ' -> ignored'}`);
           if (text) deliver(text);
           return;
         }
         const code = err instanceof TranscribeError ? err.code : 'network';
-        voiceLog(`clip #${id} failed: ${code}`);
         if (code === 'not-configured') return fail('transcribe-unavailable');
         if (code === 'unauthorized') return fail('signed-out');
         if (code === 'rate-limited') {
@@ -226,7 +204,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         try {
           stream = await streamPromise;
         } catch (e) {
-          voiceLog(`getUserMedia failed: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
           return fail(micErrorCode(e));
         }
         attachMic(stream);
@@ -249,8 +226,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
             ort.env.wasm.numThreads = 1;
           },
           onSpeechEnd: (audio) => { if (s.wanted && !s.muted) onClip(audio); },
-          onVADMisfire: () => { if (s.wanted && !s.muted) voiceLog('speech too short, ignored'); },
-          onFrameProcessed: (probs, frame) => {
+          onFrameProcessed: (_probs, frame) => {
             if (!s.wanted || s.muted) return;
             const now = Date.now();
             let framePeak = 0;
@@ -265,13 +241,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
               s.silentSince = 0;
               s.reopens = 0;
             }
-            if (framePeak > s.levelPeak) s.levelPeak = framePeak;
-            if (probs.isSpeech > s.levelProb) s.levelProb = probs.isSpeech;
-            if (now - s.levelLoggedAt < LEVEL_LOG_MS) return;
-            if (s.levelLoggedAt) voiceLog(`level: peak ${s.levelPeak.toFixed(3)}, speech ${s.levelProb.toFixed(2)}`);
-            s.levelLoggedAt = now;
-            s.levelPeak = 0;
-            s.levelProb = 0;
           },
         });
         if (s.ctx !== ctx) {
@@ -280,7 +249,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
           return;
         }
         s.vad = vad;
-        voiceLog(`detector ready (audio ${ctx.sampleRate} Hz, ${ctx.state})`);
         if (s.wanted) {
           await resume();
         } else {
@@ -289,9 +257,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         }
       } catch (e) {
         console.error('Voice detector failed to load:', e);
-        voiceLog(`detector failed: ${e instanceof Error ? e.message : String(e)}`);
         if (s.wanted) fail('unsupported');
-        else release('load failed');
+        else release();
       } finally {
         s.loading = false;
       }
@@ -306,7 +273,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       try {
         await s.vad.start();
       } catch (e) {
-        voiceLog(`reopening the mic failed: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
         return fail(micErrorCode(e) === 'not-allowed' ? 'not-allowed' : 'interrupted');
       }
       if (!s.wanted || s.muted) {
@@ -317,7 +283,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.listeningSince = s.lastFrameAt = now;
       s.silentSince = 0;
       setIsListening(true);
-      voiceLog(`listening (audio ${s.ctx?.state})`);
     };
 
     /** Stops listening without closing the detector. */
@@ -328,13 +293,11 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     };
 
     /** The mic went dead while listening: close it and open a fresh one. */
-    const reopen = async (why: string) => {
+    const reopen = async () => {
       if (s.reopening || !s.wanted || s.muted || !s.vad) return;
       if (++s.reopens > MAX_REOPENS) {
-        voiceLog(`${why}; reopening didn't help`);
         return fail('interrupted');
       }
-      voiceLog(`${why}: reopening the mic (audio ${s.ctx?.state})`);
       s.reopening = true;
       try {
         await pauseListening();
@@ -348,15 +311,14 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     const watchdog = () => {
       if (!s.wanted || s.muted || !s.vad || !s.listeningSince || s.reopening) return;
       const now = Date.now();
-      if (now - s.lastFrameAt > DEAD_MIC_MS) void reopen(`no audio for ${now - s.lastFrameAt}ms`);
-      else if (s.silentSince && now - s.silentSince > DEAD_MIC_MS) void reopen(`mic silent for ${now - s.silentSince}ms`);
+      if (now - s.lastFrameAt > DEAD_MIC_MS) void reopen();
+      else if (s.silentSince && now - s.silentSince > DEAD_MIC_MS) void reopen();
     };
 
     const setMuted = (muted: boolean) => {
       if (s.unmuteTimer) clearTimeout(s.unmuteTimer);
       s.unmuteTimer = null;
       if (muted) {
-        if (!s.muted) voiceLog('mute (read-back): mic closed');
         s.muted = true;
         void pauseListening();
         return;
@@ -365,14 +327,13 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.unmuteTimer = setTimeout(() => {
         s.unmuteTimer = null;
         s.muted = false;
-        voiceLog('unmute');
         void resume();
       }, UNMUTE_DELAY_MS);
     };
 
     const scheduleRelease = () => {
       clearRelease();
-      s.releaseTimer = setTimeout(() => release('idle'), RELEASE_AFTER_MS);
+      s.releaseTimer = setTimeout(() => release(), RELEASE_AFTER_MS);
     };
 
     const start = () => {
@@ -382,7 +343,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         setError('unsupported');
         return;
       }
-      voiceLog('== mic tapped: voice mode ON (whisper)');
       clearRelease();
       s.wanted = true;
       s.failures = 0;
@@ -403,7 +363,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     };
 
     const stop = () => {
-      if (s.wanted) voiceLog('== voice mode OFF (whisper)');
       s.wanted = false;
       setIsRecording(false);
       void pauseListening();
@@ -413,7 +372,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     /** iOS suspends audio when the page is hidden; pick it up again on return. */
     const onVisible = () => {
       if (document.visibilityState === 'visible' && s.wanted && s.ctx && s.ctx.state !== 'running') {
-        voiceLog(`page visible, audio was ${s.ctx.state}: resuming`);
         s.ctx.resume().catch(() => {});
       }
     };
@@ -428,7 +386,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       clearInterval(timer);
       document.removeEventListener('visibilitychange', ctl.onVisible);
       ctl.stop();
-      ctl.release('unmount');
+      ctl.release();
     };
   }, [ctl]);
 
