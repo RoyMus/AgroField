@@ -90,8 +90,9 @@ let root: Root;
 let getUserMedia: ReturnType<typeof vi.fn>;
 let tracks: Array<{ stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }>;
 
+let preload = false;
 const Harness = () => {
-  hook = useWhisperRecording(config);
+  hook = useWhisperRecording(config, { preload });
   hook.onResult(r => results.push(r));
   return null;
 };
@@ -113,23 +114,62 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
   (window as unknown as { AudioContext: unknown }).AudioContext = class {
     state = 'running'; sampleRate = 48000;
-    resume = vi.fn(async () => {}); close = vi.fn(async () => {});
+    resume = vi.fn(async () => { this.state = 'running'; });
+    suspend = vi.fn(async () => { this.state = 'suspended'; });
+    close = vi.fn(async () => {});
   };
+  preload = false;
   root = createRoot(document.createElement('div'));
   act(() => root.render(createElement(Harness)));
 });
+
+const mount = (withPreload: boolean) => {
+  act(() => root.unmount());
+  preload = withPreload;
+  root = createRoot(document.createElement('div'));
+  act(() => root.render(createElement(Harness)));
+};
 
 afterEach(() => {
   act(() => root.unmount());
   vi.useRealTimers();
 });
 
+// Starts voice mode and waits for the first audio from the mic.
 const startVoice = async () => {
   await act(async () => { await hook.startRecording(); });
-  await flush();
+  await flush(150);
 };
 
 describe('useWhisperRecording', () => {
+  it('shows listening only once audio arrives from the mic', async () => {
+    await act(async () => { await hook.startRecording(); });
+    await flush();
+    expect(hook.isRecording).toBe(true);
+    expect(hook.isListening).toBe(false);
+    await flush(100);
+    expect(hook.isListening).toBe(true);
+  });
+
+  it('a mic that delivers only silence never shows listening', async () => {
+    await act(async () => { await hook.startRecording(); });
+    vadState.instances[0].mic = 'silent';
+    await flush(1000);
+    expect(hook.isListening).toBe(false);
+  });
+
+  it('with preload, loads the detector before the first tap without opening the mic', async () => {
+    mount(true);
+    await flush(600);
+    expect(vadState.instances).toHaveLength(1);
+    expect(vadState.instances[0].started).toBe(0);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await startVoice();
+    expect(vadState.instances).toHaveLength(1);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(hook.isListening).toBe(true);
+  });
+
   it('opens the mic once and listens', async () => {
     await startVoice();
     expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -185,19 +225,31 @@ describe('useWhisperRecording', () => {
       await hook.stopRecording();
       await hook.startRecording();
     });
-    await flush();
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await flush(150);
     expect(hook.isListening).toBe(true);
+    // Turning off released the mic opened by the first tap.
+    expect(tracks.filter(t => !t.stop.mock.calls.length)).toHaveLength(1);
+    expect(vadState.instances).toHaveLength(1);
   });
 
-  it('unloads the detector a minute after voice mode is turned off', async () => {
+  it('suspends the audio a minute after voice mode is turned off, keeping the detector', async () => {
     await startVoice();
     await act(async () => { await hook.stopRecording(); });
     await flush(60_000);
-    expect(vadState.instances[0].destroyed).toBe(true);
+    expect(vadState.instances[0].destroyed).toBe(false);
     await startVoice();
+    expect(vadState.instances).toHaveLength(1);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(hook.isListening).toBe(true);
+  });
+
+  it('unloads the detector when the editor closes', async () => {
+    await startVoice();
+    act(() => root.unmount());
+    expect(vadState.instances[0].destroyed).toBe(true);
+    expect(tracks[0].stop).toHaveBeenCalled();
+    root = createRoot(document.createElement('div'));
+    act(() => root.render(createElement(Harness)));
   });
 
   it('speech after turning off is not sent', async () => {
@@ -282,6 +334,8 @@ describe('useWhisperRecording', () => {
     await flush(100);
     expect(vad.started).toBe(2);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(hook.isListening).toBe(false); // not until the fresh mic delivers audio
+    await flush(100);
     expect(hook.isListening).toBe(true);
     // ...and stays listening (the watchdog sees audio).
     await flush(10_000);
@@ -315,6 +369,7 @@ describe('useWhisperRecording', () => {
     await flush(1500);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     vadState.instances[0].mic = 'live'; // the fresh mic works
+    await flush(150);
     expect(hook.isListening).toBe(true);
     await flush(10_000);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
