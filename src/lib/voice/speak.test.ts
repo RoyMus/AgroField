@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+/** Minimal speechSynthesis: tests decide when utterances start and end. */
+class FakeUtterance {
+  lang = ''; voice: unknown = null; volume = 1;
+  onstart: (() => void) | null = null;
+  onend: (() => void) | null = null;
+  onerror: ((e: { error: string }) => void) | null = null;
+  constructor(public text: string) {}
+}
+const spoken: FakeUtterance[] = [];
+const synth = {
+  speaking: false,
+  speak: vi.fn((u: FakeUtterance) => { spoken.push(u); }),
+  cancel: vi.fn(),
+  getVoices: () => [{ lang: 'he-IL', name: 'Carmit' }, { lang: 'en-US', name: 'Sam' }],
+};
+Object.assign(window, { speechSynthesis: synth, SpeechSynthesisUtterance: FakeUtterance });
+
+const { speak, stopSpeaking } = await import('./speak');
+const opts = { lang: 'he-IL', langPrefixes: ['he', 'iw'] };
+
+beforeEach(() => { vi.useFakeTimers(); spoken.length = 0; });
+afterEach(() => { stopSpeaking(); vi.useRealTimers(); });
+
+describe('speak', () => {
+  it('uses a Hebrew voice and reports played', () => {
+    const onDone = vi.fn();
+    speak('7.5, חנקה', { ...opts, onDone });
+    const u = spoken[0];
+    expect(u.lang).toBe('he-IL');
+    expect(u.voice).toMatchObject({ name: 'Carmit' });
+    u.onstart?.();
+    u.onend?.();
+    expect(onDone).toHaveBeenCalledWith('played');
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports failed when speech never starts', () => {
+    const onDone = vi.fn();
+    speak('שמונה', { ...opts, onDone });
+    vi.advanceTimersByTime(1300);
+    expect(onDone).toHaveBeenCalledWith('failed');
+  });
+
+  it('reports replaced when another read-back takes over, once', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    speak('אחת', { ...opts, onDone: first });
+    spoken[0].onstart?.();
+    speak('שתיים', { ...opts, onDone: second });
+    spoken[0].onerror?.({ error: 'interrupted' }); // late event from the browser
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledWith('replaced');
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it('stopSpeaking settles the current read-back', () => {
+    const onDone = vi.fn();
+    speak('אחת', { ...opts, onDone });
+    stopSpeaking();
+    expect(onDone).toHaveBeenCalledWith('replaced');
+  });
+});

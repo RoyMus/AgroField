@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchCommand, CommandWords } from './commands';
-import { classifyTranscript, joinSegments } from '@/hooks/useVoiceRecording';
+import { classifyTranscript, joinSegments } from './classify';
 
 const he: CommandWords = {
   skip: ['דלג', 'הבא'],
@@ -54,6 +54,9 @@ describe('classifyTranscript', () => {
   it('long text is not hijacked by a command in an alternative', () => {
     expect(classifyTranscript(['העלים בחלק הצפוני צהובים', 'העלים הבא צהובים דלג'], config))
       .toEqual({ kind: 'text', text: 'העלים בחלק הצפוני צהובים' });
+  });
+  it('a recognized number is not hijacked by a command in an alternative', () => {
+    expect(classifyTranscript(['שמונה', 'שמונה.', 'הבא'], config)).toEqual({ kind: 'number', value: '8' });
   });
   it('number from an alternative for a short utterance', () => {
     expect(classifyTranscript(['שבוע', 'שבע'], config)).toEqual({ kind: 'number', value: '7' });

@@ -21,6 +21,8 @@ interface CellEditorProps {
   interimTranscript?: string;
   isDraft?: boolean;
   isListening?: boolean;
+  isProcessing?: boolean;
+  canReadBack?: boolean;
   lastHeard?: { text: string; at: number } | null;
   onInputChange: (value: string) => void;
   onChangeToRow: (rowIndex: number) => void;
@@ -49,6 +51,8 @@ const CellEditor = ({
   interimTranscript,
   isDraft,
   isListening,
+  isProcessing,
+  canReadBack,
   lastHeard,
   onInputChange,
   onChangeToRow,
@@ -310,6 +314,8 @@ const CellEditor = ({
             interimTranscript={interimTranscript}
             isDraft={isDraft}
             isListening={isListening}
+            isProcessing={isProcessing}
+            canReadBack={canReadBack}
             lastHeard={lastHeard}
             onStartRecording={onStartRecording}
             onStopRecording={onStopRecording}

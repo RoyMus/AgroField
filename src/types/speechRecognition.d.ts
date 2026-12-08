@@ -11,6 +11,8 @@ interface SpeechRecognition {
   onaudiostart: (() => void) | null;
   onsoundstart: (() => void) | null;
   onspeechstart: (() => void) | null;
+  onspeechend: (() => void) | null;
+  onaudioend: (() => void) | null;
   onnomatch: (() => void) | null;
   start(): void;
   stop(): void;
