@@ -1,6 +1,6 @@
 
 import { Button } from "@/components/ui/button";
-import { Loader2, Mic, Square, Volume2, VolumeX } from "lucide-react";
+import { Mic, Square, Volume2, VolumeX } from "lucide-react";
 import { useReadBack, setReadBackEnabled } from "@/lib/voice/readBack";
 import { useState, useEffect } from "react";
 import { useTranslation } from 'react-i18next';
@@ -57,23 +57,17 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
       <div className="flex flex-col items-center space-y-4">
         <Button
           onClick={isRecording ? onStopRecording : onStartRecording}
-          aria-label={isRecording ? t('voice.stopVoice') : t('voice.startVoice')}
           className={`w-20 h-20 rounded-full transition-all duration-300 transform hover:scale-105 ${
-            !isRecording
-              ? 'bg-blue-500 hover:bg-blue-600'
-              : isListening
-                ? 'bg-red-500 hover:bg-red-600 animate-pulse'
-                // On, but not hearing yet (starting, or reading a value aloud).
-                : 'bg-gray-400 hover:bg-gray-500'
+            isRecording
+              ? 'bg-red-500 hover:bg-red-600 animate-pulse'
+              : 'bg-blue-500 hover:bg-blue-600'
           }`}
           size="lg"
         >
-          {!isRecording ? (
-            <Mic className="w-8 h-8 text-white" />
-          ) : isListening ? (
+          {isRecording ? (
             <Square className="w-8 h-8 text-white" />
           ) : (
-            <Loader2 className="w-8 h-8 text-white animate-spin" />
+            <Mic className="w-8 h-8 text-white" />
           )}
         </Button>
 
