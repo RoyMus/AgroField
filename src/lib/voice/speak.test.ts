@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 /** Minimal speechSynthesis: tests decide when utterances start and end. */
 class FakeUtterance {
-  lang = ''; voice: unknown = null; volume = 1;
+  lang = ''; voice: unknown = null; volume = 1; rate = 1;
   onstart: (() => void) | null = null;
   onend: (() => void) | null = null;
   onerror: ((e: { error: string }) => void) | null = null;
@@ -31,6 +31,7 @@ describe('speak', () => {
     const u = spoken[0];
     expect(u.lang).toBe('he-IL');
     expect(u.voice).toMatchObject({ name: 'Carmit' });
+    expect(u.rate).toBe(1.25); // faster than normal: less waiting between values
     u.onstart?.();
     u.onend?.();
     expect(onDone).toHaveBeenCalledWith('played');
