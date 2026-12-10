@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import type { MicVAD } from '@ricky0123/vad-web';
 import { classifyTranscript } from '@/lib/voice/classify';
+import { matchCommand, tokenize } from '@/lib/voice/commands';
 import { cleanTranscript, transcribe, TranscribeError, SAMPLE_RATE } from '@/lib/voice/whisper';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
@@ -153,6 +154,12 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       setError(code);
     };
 
+    /** A one-word transcript that is a voice command ("דלג", or a near miss). */
+    const isLoneCommand = (text: string) => {
+      const { commands, speechLang } = configRef.current;
+      return tokenize(text).length === 1 && matchCommand(text, commands, speechLang) !== null;
+    };
+
     const deliver = (text: string) => {
       setLastHeard({ text, at: Date.now() });
       const classified = classifyTranscript([text], configRef.current);
@@ -180,7 +187,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         if (result) {
           s.failures = 0;
           setError(e => (e === 'network' || e === 'rate-limited' ? null : e));
-          const text = cleanTranscript(result);
+          const text = cleanTranscript(result, isLoneCommand);
           if (text) deliver(text);
           return;
         }

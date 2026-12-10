@@ -43,7 +43,11 @@ export interface TranscriptResult {
  * Turns Whisper's output into something the command/number parsers accept,
  * or null when it is most likely not real speech.
  */
-export const cleanTranscript = (result: TranscriptResult): string | null => {
+export const cleanTranscript = (
+  result: TranscriptResult,
+  /** A transcript that is a voice command: kept even when Whisper is unsure it was speech. */
+  isCommand: (text: string) => boolean = () => false,
+): string | null => {
   let text = result.text.trim();
   // Thai digits (๐–๙) as ASCII digits, which the number parser understands.
   text = text.replace(/[\u0E50-\u0E59]/g, d => String(d.charCodeAt(0) - 0x0E50));
@@ -52,10 +56,32 @@ export const cleanTranscript = (result: TranscriptResult): string | null => {
   if (!/[\p{L}\p{N}]/u.test(text)) return null;
   // Whisper ends sentences with punctuation; a field value shouldn't have it.
   text = text.replace(/[.,!?;:\u2026\u05C3]+$/u, '').trim();
-  // The usual Whisper rule for "this was silence".
-  if (result.noSpeechProb > 0.6 && result.avgLogprob < -1) return null;
   if (HALLUCINATION_SET.has(normalizeForCompare(text))) return null;
+  // The usual Whisper rule for "this was silence". Whisper is often unsure
+  // about a single short word, so a lone command word is kept: dropping a
+  // real "דלג" costs more than a rare misheard one.
+  if (result.noSpeechProb > 0.6 && result.avgLogprob < -1 && !isCommand(text)) return null;
   return text;
+};
+
+// Quiet clips are raised to this peak level, by at most MAX_GAIN.
+const TARGET_PEAK = 0.9;
+const MAX_GAIN = 10;
+
+/**
+ * Raises a quiet clip to a normal level. iPhone voice processing, and
+ * speaking from a distance, make speech quiet, and Whisper recognizes quiet
+ * speech less well.
+ */
+export const normalizeLevel = (samples: Float32Array): Float32Array => {
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.abs(samples[i]);
+    if (v > peak) peak = v;
+  }
+  if (peak === 0 || peak >= TARGET_PEAK) return samples;
+  const gain = Math.min(TARGET_PEAK / peak, MAX_GAIN);
+  return samples.map(v => v * gain);
 };
 
 /** Encodes mono float samples (-1..1) as a 16-bit PCM WAV file. */
@@ -96,7 +122,7 @@ export const transcribe = async (
   samples: Float32Array,
   config: VoiceRecordingConfig,
 ): Promise<TranscriptResult> => {
-  const wav = encodeWav(samples);
+  const wav = encodeWav(normalizeLevel(samples));
   try {
     return await transcribeOnce(wav, config, false);
   } catch (e) {
