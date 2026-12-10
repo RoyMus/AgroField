@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 /** Minimal speechSynthesis: tests decide when utterances start and end. */
 class FakeUtterance {
-  lang = ''; voice: unknown = null; volume = 1;
+  lang = ''; voice: unknown = null; volume = 1; rate = 1;
   onstart: (() => void) | null = null;
   onend: (() => void) | null = null;
   onerror: ((e: { error: string }) => void) | null = null;
@@ -18,7 +18,7 @@ const synth = {
 };
 Object.assign(window, { speechSynthesis: synth, SpeechSynthesisUtterance: FakeUtterance });
 
-const { speak, stopSpeaking } = await import('./speak');
+const { speak, stopSpeaking, unlockSpeech } = await import('./speak');
 const opts = { lang: 'he-IL', langPrefixes: ['he', 'iw'] };
 
 beforeEach(() => { vi.useFakeTimers(); spoken.length = 0; });
@@ -31,6 +31,7 @@ describe('speak', () => {
     const u = spoken[0];
     expect(u.lang).toBe('he-IL');
     expect(u.voice).toMatchObject({ name: 'Carmit' });
+    expect(u.rate).toBe(1.1); // a little faster than normal: less waiting between values
     u.onstart?.();
     u.onend?.();
     expect(onDone).toHaveBeenCalledWith('played');
@@ -61,5 +62,29 @@ describe('speak', () => {
     speak('אחת', { ...opts, onDone });
     stopSpeaking();
     expect(onDone).toHaveBeenCalledWith('replaced');
+  });
+});
+
+describe('unlockSpeech', () => {
+  const unlocks = () => spoken.filter(u => u.text === ' ');
+
+  it('speaks the silent unlock once per page, and again after a read-back failed to start', () => {
+    unlockSpeech();
+    unlockSpeech();
+    expect(unlocks()).toHaveLength(1);
+    expect(unlocks()[0].volume).toBe(0);
+
+    // A read-back that plays keeps the page unlocked.
+    speak('אחת', opts);
+    spoken[spoken.length - 1].onstart?.();
+    spoken[spoken.length - 1].onend?.();
+    unlockSpeech();
+    expect(unlocks()).toHaveLength(1);
+
+    // One that never starts may mean the page lost the right to speak.
+    speak('שתיים', opts);
+    vi.advanceTimersByTime(1300);
+    unlockSpeech();
+    expect(unlocks()).toHaveLength(2);
   });
 });

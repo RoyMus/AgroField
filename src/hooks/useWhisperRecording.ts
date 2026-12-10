@@ -1,7 +1,9 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import type { MicVAD } from '@ricky0123/vad-web';
 import { classifyTranscript } from '@/lib/voice/classify';
+import { matchCommand, tokenize } from '@/lib/voice/commands';
 import { cleanTranscript, transcribe, TranscribeError, SAMPLE_RATE } from '@/lib/voice/whisper';
+import { playReadyCue } from '@/lib/voice/cue';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
 /*
@@ -16,12 +18,16 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
  * The mic is open only while listening. It is closed while the app reads a
  * value aloud (setMuted) and opened afresh afterwards: on iOS, a mic stream
  * left open across speech synthesis kept "listening" but delivered nothing
- * (field log). Turning voice mode off closes the mic too; the detector and
- * audio context stay loaded for RELEASE_AFTER_MS so turning it on is quick.
+ * (field log), every time. Turning voice mode off closes the mic too; the
+ * detector and audio context stay loaded for RELEASE_AFTER_MS so turning it
+ * on is quick.
  *
- * A watchdog reopens the mic if it delivers no audio, or only digital
- * silence, while listening; if that doesn't help, voice mode turns off and
- * asks for a tap (a tap lets iOS restart audio).
+ * isListening turns on, and a short chime plays, only once the mic actually
+ * delivers audio: on an iPhone a fresh mic sometimes delivers only digital
+ * silence (field log), so connecting to it doesn't mean it is listening.
+ * A watchdog reopens a mic that delivers no audio, or only digital silence;
+ * if that doesn't help, voice mode turns off and asks for a tap (a tap lets
+ * iOS restart audio).
  */
 
 // Where scripts/copy-vad-assets.mjs puts the model, worklet and ONNX runtime.
@@ -42,15 +48,22 @@ const VAD_OPTIONS = {
 };
 // Longer clips are dropped (constant noise, not dictation): the server takes ~30 s.
 const MAX_CLIP_SECONDS = 25;
-// After a read-back ends, wait this long before listening again (echo tail).
+// After a read-back ends, wait this long before opening the mic (echo tail).
 const UNMUTE_DELAY_MS = 150;
 // While listening, a mic that delivers no audio frames, or only digital
-// silence, for this long is reopened; after MAX_REOPENS reopens that don't
+// silence, for this long is reopened (a live mic always has some noise, so
+// this is not quiet but a broken mic); after MAX_REOPENS reopens that don't
 // bring audio back, voice mode stops and asks for a tap.
-const DEAD_MIC_MS = 2500;
+const DEAD_MIC_MS = 1500;
+const WATCHDOG_INTERVAL_MS = 250;
 const MAX_REOPENS = 2;
 // A sample below this is digital silence (a live mic always has some noise).
 const SILENCE_LEVEL = 1e-5;
+// Sound counts as the mic hearing once it lasts this many detector frames
+// (32 ms each): the detector's first frame on a fresh mic starts with the
+// last few milliseconds of the previous mic, so it has sound even when the
+// new mic delivers only silence.
+const MIN_AUDIBLE_FRAMES = 2;
 // Failed requests in a row before telling the user.
 const MAX_FAILURES = 2;
 
@@ -87,8 +100,10 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
   const s = useRef({
     wanted: false,            // voice mode is on (user intent)
     listeningSince: 0,        // when the detector was last connected to a mic (0: not listening)
+    awaitingAudio: false,     // connected, but no audio from the mic yet
     lastFrameAt: 0,           // last audio frame processed
     silentSince: 0,           // start of the current run of all-silent frames (0: not silent)
+    audibleFrames: 0,         // frames with sound in a row, on the current mic
     reopens: 0,               // mic reopens since audio was last heard
     reopening: false,
     muted: false,             // the app is speaking (read-back): ignore input
@@ -117,6 +132,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.vad = null;
       s.ctx = null;
       s.listeningSince = 0;
+      s.awaitingAudio = false;
       setIsListening(false);
       closeMic();
       vad?.destroy().catch(() => { /* already gone */ });
@@ -133,16 +149,18 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
           if (s.wanted && !s.muted) void reopen();
         };
       });
-      const m: MediaTrackSettings = stream.getAudioTracks()[0]?.getSettings?.() ?? {};
       return stream;
     };
 
     const openMic = async () => attachMic(await navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS));
 
+    const stopTracks = (stream: MediaStream) =>
+      stream.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
+
     const closeMic = () => {
       const stream = s.stream;
       s.stream = null;
-      stream?.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
+      if (stream) stopTracks(stream);
     };
 
     const fail = (code: string) => {
@@ -151,6 +169,12 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       release();
       setIsRecording(false);
       setError(code);
+    };
+
+    /** A one-word transcript that is a voice command ("דלג", or a near miss). */
+    const isLoneCommand = (text: string) => {
+      const { commands, speechLang } = configRef.current;
+      return tokenize(text).length === 1 && matchCommand(text, commands, speechLang) !== null;
     };
 
     const deliver = (text: string) => {
@@ -180,7 +204,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         if (result) {
           s.failures = 0;
           setError(e => (e === 'network' || e === 'rate-limited' ? null : e));
-          const text = cleanTranscript(result);
+          const text = cleanTranscript(result, isLoneCommand);
           if (text) deliver(text);
           return;
         }
@@ -236,10 +260,18 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
             }
             s.lastFrameAt = now;
             if (framePeak < SILENCE_LEVEL) {
+              s.audibleFrames = 0;
               if (!s.silentSince) s.silentSince = now;
-            } else {
-              s.silentSince = 0;
-              s.reopens = 0;
+              return;
+            }
+            s.silentSince = 0;
+            if (++s.audibleFrames < MIN_AUDIBLE_FRAMES) return;
+            s.reopens = 0;
+            if (s.awaitingAudio && s.listeningSince) {
+              // The mic delivers sound: now it really listens. Say so.
+              s.awaitingAudio = false;
+              setIsListening(true);
+              playReadyCue(s.ctx);
             }
           },
         });
@@ -276,18 +308,23 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         return fail(micErrorCode(e) === 'not-allowed' ? 'not-allowed' : 'interrupted');
       }
       if (!s.wanted || s.muted) {
+        // Turned off, or a read-back started, while the mic was opening.
         s.vad?.pause().catch(() => {});
+        closeMic();
         return;
       }
       const now = Date.now();
       s.listeningSince = s.lastFrameAt = now;
       s.silentSince = 0;
-      setIsListening(true);
+      s.audibleFrames = 0;
+      // isListening turns on, with the chime, once the mic delivers sound.
+      s.awaitingAudio = true;
     };
 
     /** Stops listening without closing the detector. */
     const pauseListening = () => {
       s.listeningSince = 0;
+      s.awaitingAudio = false;
       setIsListening(false);
       return s.vad?.pause().catch(() => {});
     };
@@ -307,7 +344,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       }
     };
 
-    /** Runs every second: catches a mic that stopped delivering audio. */
+    /** Runs every WATCHDOG_INTERVAL_MS: catches a mic that stopped delivering audio. */
     const watchdog = () => {
       if (!s.wanted || s.muted || !s.vad || !s.listeningSince || s.reopening) return;
       const now = Date.now();
@@ -381,7 +418,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
 
   useEffect(() => {
     document.addEventListener('visibilitychange', ctl.onVisible);
-    const timer = setInterval(ctl.watchdog, 1000);
+    const timer = setInterval(ctl.watchdog, WATCHDOG_INTERVAL_MS);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', ctl.onVisible);

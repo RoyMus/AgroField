@@ -20,10 +20,17 @@ interface SpeakOptions {
   onDone?: (result: SpeakResult) => void;
 }
 
+// Read-backs are spoken this much faster than normal (1): the mic ignores
+// input while the app speaks, so a shorter read-back means less waiting
+// between values. 1.25 was too fast to follow on an iPhone (field test).
+export const READ_BACK_RATE = 1.1;
+
 // If speech hasn't started this long after asking, it isn't going to.
 const START_TIMEOUT_MS = 1200;
 
 let active: ((result: SpeakResult) => void) | null = null;
+// The page has been allowed to speak (see unlockSpeech).
+let unlocked = false;
 // Holding a reference stops Chrome from garbage-collecting the utterance
 // (a known cause of onend never firing).
 const speaking = new Set<SpeechSynthesisUtterance>();
@@ -53,6 +60,7 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
   utterance.lang = lang;
   const voice = pickVoice(lang, langPrefixes);
   if (voice) utterance.voice = voice;
+  utterance.rate = READ_BACK_RATE;
 
   let started = false;
   let finished = false;
@@ -63,6 +71,8 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
     clearTimeout(safetyTimer);
     speaking.delete(utterance);
     if (active === finish) active = null;
+    // Never started: unlock again on the next tap, in case that is why.
+    if (result === 'failed' && !started) unlocked = false;
     onDone?.(result);
   };
   active = finish;
@@ -92,10 +102,13 @@ export const stopSpeaking = () => {
 
 /**
  * iOS only lets a page speak after it has spoken from a tap: speak a silent
- * utterance from the mic tap.
+ * utterance from the mic tap. Once per page: this speech, played while the
+ * mic was starting, left the new mic delivering only silence on an iPhone
+ * (field log, voice mode turned off and on again).
  */
 export const unlockSpeech = () => {
-  if (!canSpeak()) return;
+  if (!canSpeak() || unlocked) return;
+  unlocked = true;
   const u = new SpeechSynthesisUtterance(' ');
   u.volume = 0;
   window.speechSynthesis.speak(u);

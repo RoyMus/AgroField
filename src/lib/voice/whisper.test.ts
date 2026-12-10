@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
-import { buildPrompt, cleanTranscript, encodeWav } from './whisper';
+import { buildPrompt, cleanTranscript, encodeWav, normalizeLevel } from './whisper';
 import { classifyTranscript } from './classify';
 
 const result = (text: string, noSpeechProb = 0.01, avgLogprob = -0.2) => ({ text, noSpeechProb, avgLogprob });
@@ -45,6 +45,34 @@ describe('Whisper output through the classifier', () => {
     ['שמור!', { kind: 'command', command: 'save' }],
   ])('%s', (text, expected) => {
     expect(classifyTranscript([cleanTranscript(result(text))!], heConfig)).toMatchObject(expected);
+  });
+});
+
+describe('short commands Whisper is unsure about', () => {
+  const isCommand = (t: string) => t === 'דלג';
+  it('keeps a lone command word even when Whisper doubts it was speech', () => {
+    expect(cleanTranscript(result('דלג.', 0.8, -1.3), isCommand)).toBe('דלג');
+  });
+  it('still drops other unsure text', () => {
+    expect(cleanTranscript(result('שלום', 0.8, -1.3), isCommand)).toBeNull();
+  });
+  it('still drops known hallucinations', () => {
+    expect(cleanTranscript(result('תודה רבה', 0.8, -1.3), () => true)).toBeNull();
+  });
+});
+
+describe('normalizeLevel', () => {
+  const peak = (a: Float32Array) => Math.max(...Array.from(a, Math.abs));
+  it('raises quiet speech to a normal level', () => {
+    expect(peak(normalizeLevel(new Float32Array([0.1, -0.2, 0.05])))).toBeCloseTo(0.9);
+  });
+  it('raises very quiet audio by at most 10x', () => {
+    expect(peak(normalizeLevel(new Float32Array([0.01, -0.02])))).toBeCloseTo(0.2);
+  });
+  it('leaves loud audio and silence alone', () => {
+    const loud = new Float32Array([0.95, -0.5]);
+    expect(normalizeLevel(loud)).toBe(loud);
+    expect(peak(normalizeLevel(new Float32Array(4)))).toBe(0);
   });
 });
 

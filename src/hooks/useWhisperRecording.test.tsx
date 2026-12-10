@@ -10,8 +10,9 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
  * Stand-in for MicVAD, behaving like the library: the first start() takes
  * getStream(), later ones resumeStream(); pause() calls pauseStream(). While
  * listening it reports a frame of mic noise every 100 ms (mic: 'live'), of
- * digital silence ('silent'), or nothing ('dead'). speak() hands over an
- * utterance.
+ * digital silence ('silent'), or nothing ('dead'). Like the library, the first
+ * frame on a resumed mic starts with leftover samples from the previous one,
+ * so it has sound if that mic was live. speak() hands over an utterance.
  */
 type FakeVad = {
   started: number; paused: number; destroyed: boolean; listening: boolean;
@@ -30,6 +31,7 @@ vi.mock('@ricky0123/vad-web', () => ({
     }) => {
       let stream: unknown = null;
       let timer: ReturnType<typeof setInterval> | null = null;
+      let leftover = false;
       const vad = {
         started: 0, paused: 0, destroyed: false, listening: false, mic: 'live' as FakeVad['mic'],
         start: async () => {
@@ -38,7 +40,9 @@ vi.mock('@ricky0123/vad-web', () => ({
           stream = vad.started++ === 0 ? await opts.getStream() : await opts.resumeStream(stream);
           timer = setInterval(() => {
             if (vad.mic === 'dead') return;
-            opts.onFrameProcessed({ isSpeech: 0.01, notSpeech: 0.99 }, new Float32Array(512).fill(vad.mic === 'live' ? 0.01 : 0));
+            const sound = vad.mic === 'live' || leftover;
+            leftover = false;
+            opts.onFrameProcessed({ isSpeech: 0.01, notSpeech: 0.99 }, new Float32Array(512).fill(sound ? 0.01 : 0));
           }, 100);
         },
         pause: async () => {
@@ -46,6 +50,7 @@ vi.mock('@ricky0123/vad-web', () => ({
           vad.listening = false;
           vad.paused++;
           if (timer) clearInterval(timer);
+          leftover = vad.mic === 'live';
           await opts.pauseStream(stream);
         },
         destroy: async () => { vad.destroyed = true; if (timer) clearInterval(timer); },
@@ -70,6 +75,8 @@ vi.mock('@/lib/voice/whisper', async (importOriginal) => {
   };
 });
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
+const cue = vi.hoisted(() => ({ played: 0 }));
+vi.mock('@/lib/voice/cue', () => ({ playReadyCue: () => { cue.played++; } }));
 
 import { useWhisperRecording } from './useWhisperRecording';
 import { TranscribeError } from '@/lib/voice/whisper';
@@ -103,6 +110,7 @@ beforeEach(() => {
   vadState.instances = [];
   server.replies = [];
   server.calls = 0;
+  cue.played = 0;
   results = [];
   tracks = [];
   getUserMedia = vi.fn(async () => {
@@ -124,9 +132,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// Starts voice mode and waits until the mic is heard (two frames of sound).
 const startVoice = async () => {
   await act(async () => { await hook.startRecording(); });
-  await flush();
+  await flush(250);
 };
 
 describe('useWhisperRecording', () => {
@@ -158,6 +167,14 @@ describe('useWhisperRecording', () => {
     expect(results).toEqual([{ kind: 'number', value: '12' }, { kind: 'command', command: 'skip', rest: '' }]);
   });
 
+  it('a misheard, unsure "skip" still moves on', async () => {
+    await startVoice();
+    server.replies.push(() => Promise.resolve({ text: 'דלק.', noSpeechProb: 0.8, avgLogprob: -1.3 }));
+    act(() => vadState.instances[0].speak(8000));
+    await flush(10);
+    expect(results).toEqual([{ kind: 'command', command: 'skip', rest: '' }]);
+  });
+
   it('ignores Whisper hallucinations on noise', async () => {
     await startVoice();
     server.replies.push(ok('תודה רבה.'));
@@ -185,7 +202,7 @@ describe('useWhisperRecording', () => {
       await hook.stopRecording();
       await hook.startRecording();
     });
-    await flush();
+    await flush(250);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     expect(hook.isListening).toBe(true);
   });
@@ -282,11 +299,86 @@ describe('useWhisperRecording', () => {
     await flush(100);
     expect(vad.started).toBe(2);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(hook.isListening).toBe(false); // connected, no audio yet
+    await flush(200);
     expect(hook.isListening).toBe(true);
+    expect(cue.played).toBe(2); // voice on, and again after the read-back
     // ...and stays listening (the watchdog sees audio).
     await flush(10_000);
     expect(hook.isListening).toBe(true);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows listening, and chimes, only once the mic delivers audio', async () => {
+    await act(async () => { await hook.startRecording(); });
+    await flush();
+    expect(hook.isRecording).toBe(true);
+    expect(hook.isListening).toBe(false);
+    expect(cue.played).toBe(0);
+    await flush(100); // one frame of sound: not yet
+    expect(hook.isListening).toBe(false);
+    await flush(100);
+    expect(hook.isListening).toBe(true);
+    expect(cue.played).toBe(1);
+    await flush(5000); // once per start, not per frame
+    expect(cue.played).toBe(1);
+  });
+
+  it('a mic that delivers only silence never shows listening or chimes', async () => {
+    await act(async () => { await hook.startRecording(); });
+    vadState.instances[0].mic = 'silent';
+    await flush(1000);
+    expect(hook.isListening).toBe(false);
+    expect(cue.played).toBe(0);
+  });
+
+  it('a fresh mic after a read-back that delivers only silence never shows listening, despite leftover sound', async () => {
+    await startVoice();
+    const vad = vadState.instances[0];
+    act(() => hook.setMuted!(true));
+    await flush(1000);
+    vad.mic = 'silent'; // the iPhone glitch: the mic opened after the read-back is silent
+    act(() => hook.setMuted!(false));
+    await flush(1000);
+    expect(vad.started).toBe(2);
+    expect(hook.isListening).toBe(false); // its first frame had sound from the last mic
+    expect(cue.played).toBe(1); // only the one for voice on
+    await flush(1500); // the watchdog reopens the silent mic
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    vad.mic = 'live'; // ...and the fresh one works
+    await flush(250);
+    expect(hook.isListening).toBe(true);
+    expect(cue.played).toBe(2);
+  });
+
+  it('a read-back starting while the mic is still opening leaves no mic open', async () => {
+    await startVoice();
+    act(() => hook.setMuted!(true));
+    await flush();
+    // A slow mic: opens 400 ms after it is requested.
+    getUserMedia.mockImplementationOnce(() => new Promise(r => setTimeout(() => {
+      const track = { stop: vi.fn(), onended: null as (() => void) | null };
+      tracks.push(track);
+      r({ getTracks: () => [track], getAudioTracks: () => [track] });
+    }, 400)));
+    act(() => hook.setMuted!(false));
+    await flush(200); // listening resumes and waits for the mic
+    act(() => hook.setMuted!(true)); // the next read-back
+    await flush(500);
+    expect(tracks).toHaveLength(2);
+    expect(tracks[1].stop).toHaveBeenCalled();
+    expect(hook.isListening).toBe(false);
+  });
+
+  it('reports a mic that can no longer be opened after a read-back', async () => {
+    await startVoice();
+    act(() => hook.setMuted!(true));
+    await flush();
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error('busy'), { name: 'NotReadableError' }));
+    act(() => hook.setMuted!(false));
+    await flush(300);
+    expect(hook.isRecording).toBe(false);
+    expect(hook.error).toBe('interrupted');
   });
 
   it('mute then mute again before unmuting stays muted', async () => {
@@ -310,12 +402,15 @@ describe('useWhisperRecording', () => {
   it('reopens the mic when it delivers only silence', async () => {
     await startVoice();
     vadState.instances[0].mic = 'silent';
-    await flush(2000);
+    await flush(1000);
     expect(getUserMedia).toHaveBeenCalledTimes(1); // brief silence is fine
-    await flush(1500);
+    await flush(1000);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(hook.isListening).toBe(false);
     vadState.instances[0].mic = 'live'; // the fresh mic works
+    await flush(250);
     expect(hook.isListening).toBe(true);
+    expect(cue.played).toBe(2); // "speak now" again
     await flush(10_000);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(hook.isRecording).toBe(true);
@@ -324,7 +419,7 @@ describe('useWhisperRecording', () => {
   it('reopens the mic when audio stops coming, and asks for a tap if that does not help', async () => {
     await startVoice();
     vadState.instances[0].mic = 'dead';
-    await flush(4000);
+    await flush(2000);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(hook.isRecording).toBe(true);
     await flush(10_000);
