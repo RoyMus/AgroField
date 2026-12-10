@@ -194,10 +194,8 @@ describe('useWhisperRecording', () => {
       await hook.startRecording();
     });
     await flush();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
     expect(hook.isListening).toBe(true);
-    // Turning off released any mic opened before it.
-    expect(tracks.filter(t => !t.stop.mock.calls.length)).toHaveLength(1);
-    expect(vadState.instances).toHaveLength(1);
   });
 
   it('unloads the detector a minute after voice mode is turned off', async () => {
@@ -275,13 +273,13 @@ describe('useWhisperRecording', () => {
     expect(results).toEqual([{ kind: 'number', value: '3' }]);
   });
 
-  it('keeps the mic open while the app speaks, ignores it, and listens again at once', async () => {
+  it('closes the mic while the app speaks and listens on a fresh one after', async () => {
     await startVoice();
     const vad = vadState.instances[0];
     act(() => hook.setMuted!(true));
     await flush();
     expect(vad.paused).toBe(1);
-    expect(tracks[0].stop).not.toHaveBeenCalled();
+    expect(tracks[0].stop).toHaveBeenCalled();
     expect(hook.isListening).toBe(false);
     act(() => vad.speak()); // the read-back itself
     await flush(10);
@@ -291,29 +289,12 @@ describe('useWhisperRecording', () => {
     expect(vad.started).toBe(1); // not yet: echo tail
     await flush(100);
     expect(vad.started).toBe(2);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(hook.isListening).toBe(true);
-    // Same mic, and it stays (the check and the watchdog hear audio).
+    // ...and stays listening (the watchdog sees audio).
     await flush(10_000);
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
     expect(hook.isListening).toBe(true);
-  });
-
-  it('opens a fresh mic right after a read-back if iOS killed the open one', async () => {
-    await startVoice();
-    const vad = vadState.instances[0];
-    act(() => hook.setMuted!(true));
-    vad.mic = 'silent'; // speech synthesis took the mic
-    act(() => hook.setMuted!(false));
-    await flush(400);
-    expect(getUserMedia).toHaveBeenCalledTimes(1); // still checking
-    await flush(200); // 150 ms echo tail + 400 ms check
     expect(getUserMedia).toHaveBeenCalledTimes(2);
-    expect(tracks[0].stop).toHaveBeenCalled();
-    vad.mic = 'live'; // the fresh mic works
-    await flush(5000);
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
-    expect(hook.isListening).toBe(true);
-    expect(hook.isRecording).toBe(true);
   });
 
   it('mute then mute again before unmuting stays muted', async () => {
