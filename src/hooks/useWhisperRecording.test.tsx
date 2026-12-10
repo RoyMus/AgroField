@@ -158,6 +158,14 @@ describe('useWhisperRecording', () => {
     expect(results).toEqual([{ kind: 'number', value: '12' }, { kind: 'command', command: 'skip', rest: '' }]);
   });
 
+  it('a misheard, unsure "skip" still moves on', async () => {
+    await startVoice();
+    server.replies.push(() => Promise.resolve({ text: 'דלק.', noSpeechProb: 0.8, avgLogprob: -1.3 }));
+    act(() => vadState.instances[0].speak(8000));
+    await flush(10);
+    expect(results).toEqual([{ kind: 'command', command: 'skip', rest: '' }]);
+  });
+
   it('ignores Whisper hallucinations on noise', async () => {
     await startVoice();
     server.replies.push(ok('תודה רבה.'));

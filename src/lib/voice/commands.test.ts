@@ -85,3 +85,27 @@ describe('joinSegments (iOS splits one utterance into several results)', () => {
     expect(joinSegments([seg(''), seg('  ')])).toEqual([]);
   });
 });
+
+describe('near misses of skip/back (Whisper returns a single guess)', () => {
+  it.each([
+    ['דלק', 'skip'], ['דג', 'skip'], ['תדלג', 'skip'], ['לדלג', 'skip'], ['ודלג', 'skip'], ['דלגי', 'skip'],
+    ['חזר', 'back'], ['תחזור', 'back'], ['לחזור', 'back'], ['אחור', 'back'], ['אחורא', 'back'],
+  ])('%s → %s', (text, cmd) => {
+    expect(matchCommand(text, he)?.command).toBe(cmd);
+  });
+
+  it.each(['מחר', 'עצר', 'שמר', 'שבע', '7.5', 'דלג דלג דלג דלג', 'ירוק בהיר'])(
+    '%s is not taken for skip/back by a near match', (text) => {
+      const m = matchCommand(text, he);
+      expect(m === null || !['skip', 'back'].includes(m.command) || text.split(' ').length > 1).toBe(true);
+    });
+
+  it('never takes a Hebrew number word for a command', () => {
+    const numbers = 'אפס אחד אחת שתיים שניים שתי שני שלוש שלושה ארבע ארבעה חמש חמישה שש שישה שבע שבעה שמונה תשע תשעה עשר עשרה עשרים שלושים ארבעים חמישים שישים שבעים שמונים תשעים מאה מאות מאתיים אלף אלפים אלפיים נקודה חצי רבע'.split(' ');
+    expect(numbers.filter(w => matchCommand(w, he))).toEqual([]);
+  });
+
+  it('only in Hebrew', () => {
+    expect(matchCommand('חזר', he, 'en')).toBeNull();
+  });
+});
