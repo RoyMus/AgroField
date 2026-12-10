@@ -20,6 +20,11 @@ interface SpeakOptions {
   onDone?: (result: SpeakResult) => void;
 }
 
+// Read-backs are spoken this much faster than normal (1): the mic ignores
+// input while the app speaks, so a shorter read-back means less waiting
+// between values. 1.25 was too fast to follow on an iPhone (field test).
+export const READ_BACK_RATE = 1.1;
+
 // If speech hasn't started this long after asking, it isn't going to.
 const START_TIMEOUT_MS = 1200;
 
@@ -53,6 +58,7 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
   utterance.lang = lang;
   const voice = pickVoice(lang, langPrefixes);
   if (voice) utterance.voice = voice;
+  utterance.rate = READ_BACK_RATE;
 
   let started = false;
   let finished = false;
