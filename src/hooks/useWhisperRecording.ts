@@ -17,7 +17,9 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
  * The mic is open only while listening. It is closed while the app reads a
  * value aloud (setMuted) and opened afresh afterwards: on iOS, a mic stream
  * left open across speech synthesis kept "listening" but delivered nothing
- * (field log). Turning voice mode off closes the mic too; the detector and
+ * (field log), every time. The fresh mic is requested as soon as the
+ * read-back ends, so opening it (a few hundred ms on an iPhone) overlaps the
+ * short wait for the read-back's echo to fade. Turning voice mode off closes the mic too; the detector and
  * audio context stay loaded for RELEASE_AFTER_MS so turning it on is quick.
  *
  * A watchdog reopens the mic if it delivers no audio, or only digital
@@ -43,7 +45,8 @@ const VAD_OPTIONS = {
 };
 // Longer clips are dropped (constant noise, not dictation): the server takes ~30 s.
 const MAX_CLIP_SECONDS = 25;
-// After a read-back ends, wait this long before listening again (echo tail).
+// After a read-back ends, wait this long before listening again (echo tail);
+// the fresh mic is being opened meanwhile.
 const UNMUTE_DELAY_MS = 150;
 // While listening, a mic that delivers no audio frames, or only digital
 // silence, for this long is reopened; after MAX_REOPENS reopens that don't
@@ -96,6 +99,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     unmuteTimer: null as ReturnType<typeof setTimeout> | null,
     ctx: null as AudioContext | null,
     stream: null as MediaStream | null,
+    // A fresh mic requested when a read-back ended, used when listening resumes.
+    micAhead: null as Promise<MediaStream> | null,
     vad: null as MicVAD | null,
     loading: false,
     releaseTimer: null as ReturnType<typeof setTimeout> | null,
@@ -114,6 +119,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     /** Releases the microphone and everything built on it. */
     const release = () => {
       clearRelease();
+      dropMicAhead();
       const { vad, ctx } = s;
       s.vad = null;
       s.ctx = null;
@@ -134,16 +140,25 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
           if (s.wanted && !s.muted) void reopen();
         };
       });
-      const m: MediaTrackSettings = stream.getAudioTracks()[0]?.getSettings?.() ?? {};
       return stream;
     };
 
     const openMic = async () => attachMic(await navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS));
 
+    const stopTracks = (stream: MediaStream) =>
+      stream.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
+
     const closeMic = () => {
       const stream = s.stream;
       s.stream = null;
-      stream?.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
+      if (stream) stopTracks(stream);
+    };
+
+    /** Stops a mic requested ahead that will not be used. */
+    const dropMicAhead = () => {
+      const ahead = s.micAhead;
+      s.micAhead = null;
+      ahead?.then(stopTracks, () => { /* never opened */ });
     };
 
     const fail = (code: string) => {
@@ -223,9 +238,14 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
           audioContext: ctx,
           // The stream opened in the tap, unless it was closed meanwhile.
           getStream: async () => s.stream ?? openMic(),
-          // Pausing closes the mic; resuming opens a fresh one.
+          // Pausing closes the mic; resuming takes the one requested when the
+          // read-back ended (setMuted), or opens a fresh one.
           pauseStream: async () => closeMic(),
-          resumeStream: async () => openMic(),
+          resumeStream: async () => {
+            const ahead = s.micAhead;
+            s.micAhead = null;
+            return ahead ? attachMic(await ahead) : openMic();
+          },
           startOnLoad: false,
           submitUserSpeechOnPause: false,
           ortConfig: (ort) => {
@@ -283,7 +303,9 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         return fail(micErrorCode(e) === 'not-allowed' ? 'not-allowed' : 'interrupted');
       }
       if (!s.wanted || s.muted) {
+        // Turned off, or a read-back started, while the mic was opening.
         s.vad?.pause().catch(() => {});
+        closeMic();
         return;
       }
       const now = Date.now();
@@ -325,12 +347,20 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     const setMuted = (muted: boolean) => {
       if (s.unmuteTimer) clearTimeout(s.unmuteTimer);
       s.unmuteTimer = null;
+      // A mic requested after an earlier read-back would go dead in this one.
+      dropMicAhead();
       if (muted) {
         s.muted = true;
         void pauseListening();
         return;
       }
       if (!s.muted) return;
+      if (s.wanted && s.vad) {
+        // Open the fresh mic now, while the echo fades, not after.
+        const ahead = navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS);
+        ahead.catch(() => { /* reported when listening resumes with it */ });
+        s.micAhead = ahead;
+      }
       s.unmuteTimer = setTimeout(() => {
         s.unmuteTimer = null;
         s.muted = false;
@@ -372,6 +402,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     const stop = () => {
       s.wanted = false;
       setIsRecording(false);
+      dropMicAhead();
       void pauseListening();
       scheduleRelease();
     };
