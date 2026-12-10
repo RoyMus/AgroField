@@ -297,6 +297,69 @@ describe('useWhisperRecording', () => {
     expect(getUserMedia).toHaveBeenCalledTimes(2);
   });
 
+  it('requests the fresh mic as soon as the read-back ends, and listens on it after the echo wait', async () => {
+    await startVoice();
+    const vad = vadState.instances[0];
+    act(() => hook.setMuted!(true));
+    await flush();
+    act(() => hook.setMuted!(false));
+    expect(getUserMedia).toHaveBeenCalledTimes(2); // right away
+    await flush(100);
+    expect(vad.started).toBe(1); // echo tail: not listening yet
+    expect(tracks[1].stop).not.toHaveBeenCalled();
+    await flush(100);
+    expect(vad.started).toBe(2);
+    expect(getUserMedia).toHaveBeenCalledTimes(2); // the same mic, not a third
+    expect(hook.isListening).toBe(true);
+  });
+
+  it('a new read-back before listening resumed closes the mic requested for it', async () => {
+    await startVoice();
+    act(() => hook.setMuted!(true));
+    await flush();
+    act(() => hook.setMuted!(false));
+    await flush(50);
+    act(() => hook.setMuted!(true)); // the next read-back
+    await flush(500);
+    expect(tracks[1].stop).toHaveBeenCalled();
+    expect(vadState.instances[0].started).toBe(1);
+    expect(hook.isListening).toBe(false);
+    act(() => hook.setMuted!(false));
+    await flush(200);
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    expect(hook.isListening).toBe(true);
+  });
+
+  it('a read-back starting while the mic is still opening leaves no mic open', async () => {
+    await startVoice();
+    act(() => hook.setMuted!(true));
+    await flush();
+    // A slow mic: opens 400 ms after it is requested.
+    getUserMedia.mockImplementationOnce(() => new Promise(r => setTimeout(() => {
+      const track = { stop: vi.fn(), onended: null as (() => void) | null };
+      tracks.push(track);
+      r({ getTracks: () => [track], getAudioTracks: () => [track] });
+    }, 400)));
+    act(() => hook.setMuted!(false));
+    await flush(200); // listening resumes and waits for the mic
+    act(() => hook.setMuted!(true)); // the next read-back
+    await flush(500);
+    expect(tracks).toHaveLength(2);
+    expect(tracks[1].stop).toHaveBeenCalled();
+    expect(hook.isListening).toBe(false);
+  });
+
+  it('reports a mic that can no longer be opened after a read-back', async () => {
+    await startVoice();
+    act(() => hook.setMuted!(true));
+    await flush();
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error('busy'), { name: 'NotReadableError' }));
+    act(() => hook.setMuted!(false));
+    await flush(300);
+    expect(hook.isRecording).toBe(false);
+    expect(hook.error).toBe('interrupted');
+  });
+
   it('mute then mute again before unmuting stays muted', async () => {
     await startVoice();
     act(() => { hook.setMuted!(true); hook.setMuted!(false); hook.setMuted!(true); });
