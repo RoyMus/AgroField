@@ -14,11 +14,13 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
  * is sent to the `transcribe` edge function (Groq Whisper) and the
  * transcripts are delivered in the order they were spoken.
  *
- * The mic is open only while listening. It is closed while the app reads a
- * value aloud (setMuted) and opened afresh afterwards: on iOS, a mic stream
- * left open across speech synthesis kept "listening" but delivered nothing
- * (field log). Turning voice mode off closes the mic too; the detector and
- * audio context stay loaded for RELEASE_AFTER_MS so turning it on is quick.
+ * While the app reads a value aloud (setMuted) the mic stays open but is
+ * disconnected from the detector, so the read-back is never transcribed and
+ * listening resumes at once afterwards. On iOS a mic left open across speech
+ * synthesis can go dead (field log): if no sound arrives right after a
+ * read-back, a fresh mic is opened (POST_SPEECH_CHECK_MS). Turning voice mode
+ * off closes the mic; the detector and audio context stay loaded for
+ * RELEASE_AFTER_MS so turning it on is quick.
  *
  * A watchdog reopens the mic if it delivers no audio, or only digital
  * silence, while listening; if that doesn't help, voice mode turns off and
@@ -45,6 +47,9 @@ const VAD_OPTIONS = {
 const MAX_CLIP_SECONDS = 25;
 // After a read-back ends, wait this long before listening again (echo tail).
 const UNMUTE_DELAY_MS = 150;
+// After a read-back, a mic that has delivered no sound within this long is
+// taken to have been killed by iOS and replaced with a fresh one.
+const POST_SPEECH_CHECK_MS = 400;
 // While listening, a mic that delivers no audio frames, or only digital
 // silence, for this long is reopened; after MAX_REOPENS reopens that don't
 // bring audio back, voice mode stops and asks for a tap.
@@ -92,6 +97,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     silentSince: 0,           // start of the current run of all-silent frames (0: not silent)
     reopens: 0,               // mic reopens since audio was last heard
     reopening: false,
+    heardSinceResume: false,  // the mic delivered sound since listening last resumed
+    checkTimer: null as ReturnType<typeof setTimeout> | null,
     muted: false,             // the app is speaking (read-back): ignore input
     unmuteTimer: null as ReturnType<typeof setTimeout> | null,
     ctx: null as AudioContext | null,
@@ -139,6 +146,9 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     };
 
     const openMic = async () => attachMic(await navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS));
+
+    const isLive = (stream: MediaStream | null) =>
+      !!stream && stream.getAudioTracks().every(t => t.readyState !== 'ended');
 
     const closeMic = () => {
       const stream = s.stream;
@@ -224,8 +234,10 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
           // The stream opened in the tap, unless it was closed meanwhile.
           getStream: async () => s.stream ?? openMic(),
           // Pausing closes the mic; resuming opens a fresh one.
-          pauseStream: async () => closeMic(),
-          resumeStream: async () => openMic(),
+          // Pausing (during a read-back) keeps the mic open; resuming reuses
+          // it unless it was closed or the system ended it.
+          pauseStream: async () => {},
+          resumeStream: async () => (isLive(s.stream) ? s.stream! : openMic()),
           startOnLoad: false,
           submitUserSpeechOnPause: false,
           ortConfig: (ort) => {
@@ -247,6 +259,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
             } else {
               s.silentSince = 0;
               s.reopens = 0;
+              s.heardSinceResume = true;
             }
           },
         });
@@ -289,6 +302,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       const now = Date.now();
       s.listeningSince = s.lastFrameAt = now;
       s.silentSince = 0;
+      s.heardSinceResume = false;
       setIsListening(true);
     };
 
@@ -308,6 +322,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.reopening = true;
       try {
         await pauseListening();
+        closeMic();
         await resume();
       } finally {
         s.reopening = false;
@@ -322,9 +337,20 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       else if (s.silentSince && now - s.silentSince > DEAD_MIC_MS) void reopen();
     };
 
+    /** Right after a read-back: replace the mic if iOS killed it while the app spoke. */
+    const checkAfterSpeech = () => {
+      if (s.checkTimer) clearTimeout(s.checkTimer);
+      s.checkTimer = setTimeout(() => {
+        s.checkTimer = null;
+        if (s.wanted && !s.muted && s.listeningSince && !s.heardSinceResume) void reopen();
+      }, POST_SPEECH_CHECK_MS);
+    };
+
     const setMuted = (muted: boolean) => {
       if (s.unmuteTimer) clearTimeout(s.unmuteTimer);
       s.unmuteTimer = null;
+      if (s.checkTimer) clearTimeout(s.checkTimer);
+      s.checkTimer = null;
       if (muted) {
         s.muted = true;
         void pauseListening();
@@ -334,7 +360,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.unmuteTimer = setTimeout(() => {
         s.unmuteTimer = null;
         s.muted = false;
-        void resume();
+        void resume().then(() => { if (s.listeningSince) checkAfterSpeech(); });
       }, UNMUTE_DELAY_MS);
     };
 
@@ -373,6 +399,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.wanted = false;
       setIsRecording(false);
       void pauseListening();
+      closeMic();
       scheduleRelease();
     };
 
