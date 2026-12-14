@@ -38,6 +38,8 @@ export interface UseVoiceRecordingReturn {
   isListening: boolean;
   /** Speech was captured and is being transcribed (server engine only). */
   isProcessing: boolean;
+  /** Someone is speaking right now, before the utterance ends (server engine only). */
+  isHearingSpeech?: boolean;
   /** The last final transcript, so the user can see what was heard. */
   lastHeard: { text: string; at: number } | null;
   onResult: (callback: (result: VoiceResult) => void) => void;
