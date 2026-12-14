@@ -63,6 +63,26 @@ add(['רבעי', 'רבעים'], { kind: 'quarters' });
 add(['נקודה', 'פסיק'], { kind: 'decimal' });
 add(['מינוס'], { kind: 'minus' });
 
+// Number words as Whisper sometimes mishears them: real words that sound
+// like the number. In a data-entry field the number is the likelier meaning.
+add(['מה', 'מא'], { kind: 'add', value: 100 });                          // מאה
+add(['מתאים', 'מתיים', 'מאטיים', 'מתאיים', 'מטאים'], { kind: 'add', value: 200 }); // מאתיים
+add(['מעות'], { kind: 'hundreds' });                                     // מאות
+add(['אשר', 'אשרה'], { kind: 'add', value: 10 });                        // עשר, עשרה
+add(['אשרים'], { kind: 'add', value: 20 });                              // עשרים
+add(['שיש'], { kind: 'unit', value: 6 });                                // שש
+add(['ארבה'], { kind: 'unit', value: 4 });                               // ארבע
+add(['תישע'], { kind: 'unit', value: 9 });                               // תשע
+add(['תישעים'], { kind: 'add', value: 90 });                             // תשעים
+add(['נקודא', 'נקדה'], { kind: 'decimal' });                              // נקודה
+
+// Number words Whisper splits in two ("מה אתיים" for מאתיים).
+const SPLIT_WORDS: [RegExp, string][] = [
+  [/(^|\s)(ו?)מ[הא] ?(אתיים|אתים|תיים)(?=\s|$)/g, '$1$2מאתיים'],
+];
+const joinSplitWords = (text: string) =>
+  SPLIT_WORDS.reduce((t, [pattern, word]) => t.replace(pattern, word), text);
+
 type Token = Lex | { kind: 'digits'; text: string };
 
 const lookupHebrew = (word: string): Lex | undefined => {
@@ -135,7 +155,7 @@ const splitWords = (text: string): string[] => {
 
 const tokenizeHebrew = (text: string): Token[] | null => {
   const tokens: Token[] = [];
-  for (const word of splitWords(normalizeHebrew(text))) {
+  for (const word of splitWords(joinSplitWords(normalizeHebrew(text)))) {
     if (word === '.') { tokens.push({ kind: 'decimal' }); continue; }
     if (word.startsWith(FRACTION_MARKER)) {
       tokens.push({ kind: 'fraction', value: parseFloat(word.slice(FRACTION_MARKER.length)) });

@@ -75,8 +75,6 @@ vi.mock('@/lib/voice/whisper', async (importOriginal) => {
   };
 });
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
-const cue = vi.hoisted(() => ({ played: 0 }));
-vi.mock('@/lib/voice/cue', () => ({ playReadyCue: () => { cue.played++; } }));
 
 import { useWhisperRecording } from './useWhisperRecording';
 import { TranscribeError } from '@/lib/voice/whisper';
@@ -110,7 +108,6 @@ beforeEach(() => {
   vadState.instances = [];
   server.replies = [];
   server.calls = 0;
-  cue.played = 0;
   results = [];
   tracks = [];
   getUserMedia = vi.fn(async () => {
@@ -302,34 +299,29 @@ describe('useWhisperRecording', () => {
     expect(hook.isListening).toBe(false); // connected, no audio yet
     await flush(200);
     expect(hook.isListening).toBe(true);
-    expect(cue.played).toBe(2); // voice on, and again after the read-back
     // ...and stays listening (the watchdog sees audio).
     await flush(10_000);
     expect(hook.isListening).toBe(true);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
   });
 
-  it('shows listening, and chimes, only once the mic delivers audio', async () => {
+  it('shows listening only once the mic delivers audio', async () => {
     await act(async () => { await hook.startRecording(); });
     await flush();
     expect(hook.isRecording).toBe(true);
     expect(hook.isListening).toBe(false);
-    expect(cue.played).toBe(0);
     await flush(100); // one frame of sound: not yet
     expect(hook.isListening).toBe(false);
     await flush(100);
     expect(hook.isListening).toBe(true);
-    expect(cue.played).toBe(1);
     await flush(5000); // once per start, not per frame
-    expect(cue.played).toBe(1);
   });
 
-  it('a mic that delivers only silence never shows listening or chimes', async () => {
+  it('a mic that delivers only silence never shows listening', async () => {
     await act(async () => { await hook.startRecording(); });
     vadState.instances[0].mic = 'silent';
     await flush(1000);
     expect(hook.isListening).toBe(false);
-    expect(cue.played).toBe(0);
   });
 
   it('a fresh mic after a read-back that delivers only silence never shows listening, despite leftover sound', async () => {
@@ -342,13 +334,11 @@ describe('useWhisperRecording', () => {
     await flush(1000);
     expect(vad.started).toBe(2);
     expect(hook.isListening).toBe(false); // its first frame had sound from the last mic
-    expect(cue.played).toBe(1); // only the one for voice on
     await flush(1500); // the watchdog reopens the silent mic
     expect(getUserMedia).toHaveBeenCalledTimes(3);
     vad.mic = 'live'; // ...and the fresh one works
     await flush(250);
     expect(hook.isListening).toBe(true);
-    expect(cue.played).toBe(2);
   });
 
   it('a read-back starting while the mic is still opening leaves no mic open', async () => {
@@ -410,7 +400,6 @@ describe('useWhisperRecording', () => {
     vadState.instances[0].mic = 'live'; // the fresh mic works
     await flush(250);
     expect(hook.isListening).toBe(true);
-    expect(cue.played).toBe(2); // "speak now" again
     await flush(10_000);
     expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(hook.isRecording).toBe(true);

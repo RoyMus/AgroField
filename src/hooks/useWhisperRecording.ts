@@ -3,7 +3,6 @@ import type { MicVAD } from '@ricky0123/vad-web';
 import { classifyTranscript } from '@/lib/voice/classify';
 import { matchCommand, tokenize } from '@/lib/voice/commands';
 import { cleanTranscript, transcribe, TranscribeError, SAMPLE_RATE } from '@/lib/voice/whisper';
-import { playReadyCue } from '@/lib/voice/cue';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
 /*
@@ -22,7 +21,7 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
  * detector and audio context stay loaded for RELEASE_AFTER_MS so turning it
  * on is quick.
  *
- * isListening turns on, and a short chime plays, only once the mic actually
+ * isListening turns on only once the mic actually
  * delivers audio: on an iPhone a fresh mic sometimes delivers only digital
  * silence (field log), so connecting to it doesn't mean it is listening.
  * A watchdog reopens a mic that delivers no audio, or only digital silence;
@@ -268,10 +267,9 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
             if (++s.audibleFrames < MIN_AUDIBLE_FRAMES) return;
             s.reopens = 0;
             if (s.awaitingAudio && s.listeningSince) {
-              // The mic delivers sound: now it really listens. Say so.
+              // The mic delivers sound: now it really listens.
               s.awaitingAudio = false;
               setIsListening(true);
-              playReadyCue(s.ctx);
             }
           },
         });
@@ -317,7 +315,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.listeningSince = s.lastFrameAt = now;
       s.silentSince = 0;
       s.audibleFrames = 0;
-      // isListening turns on, with the chime, once the mic delivers sound.
+      // isListening turns on once the mic delivers sound.
       s.awaitingAudio = true;
     };
 
