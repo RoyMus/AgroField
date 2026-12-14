@@ -125,7 +125,10 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const [currentCount, setCurrentCount] = useState(1);
   const [currentValue, setCurrentValue] = useState<string>("");
   const { toast } = useToast();
-  const { isRecording, startRecording, stopRecording, error: recordingError, interim, isListening, isProcessing, lastHeard, onResult, setMuted } = useVoiceRecording(voiceConfig);
+  const { isRecording, startRecording, stopRecording, error: recordingError, interim, isListening, isProcessing, isHearingSpeech, lastHeard, onResult, setMuted } = useVoiceRecording(voiceConfig);
+  // Speech heard or still being transcribed: a held number waits for it.
+  const voiceBusyRef = useRef(false);
+  voiceBusyRef.current = !!(isProcessing || isHearingSpeech);
   const dataRows = sheetData.values.slice(0, commentIndex);
   // Latest values for use inside timers.
   const currentValueRef = useRef(currentValue);
@@ -503,8 +506,12 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const ttsFailuresRef = useRef(0);
   const ttsWarnedRef = useRef(false);
   const readAloudIdRef = useRef(0);
-  const readAloud = (text: string) => {
-    if (!isRecordingRef.current || !setMuted || !isReadBackEnabled()) return;
+  /** Speaks text with the mic muted; then calls after (also when nothing is spoken). */
+  const readAloud = (text: string, after?: () => void) => {
+    if (!isRecordingRef.current || !setMuted || !isReadBackEnabled()) {
+      after?.();
+      return;
+    }
     const id = ++readAloudIdRef.current;
     setMuted(true);
     speak(text, {
@@ -514,6 +521,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
         // A replaced read-back leaves the mic to the one that replaced it.
         if (result === 'replaced' && id !== readAloudIdRef.current) return;
         setMuted(false);
+        after?.();
         if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
         if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
           ttsWarnedRef.current = true;
@@ -528,6 +536,8 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const announcedCellRef = useRef<{ row: number; col: number } | null>(null);
 
   useEffect(() => {
+    // A number still held for the cell being left is kept there.
+    saveHeldNumber();
     // Moving to another cell drops any pending dictation
     discardDraft();
     setCurrentValue("");
@@ -550,7 +560,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   };
 
   /** Records the value in the current cell, moves on, and reads back the value and the next column. */
-  const commitVoiceValue = (value: string) => {
+  const commitVoiceValue = (value: string, { readValue = true } = {}) => {
     discardDraft();
     const trimmed = value.trim();
     if (!trimmed) return;
@@ -561,8 +571,72 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     if (next) announcedCellRef.current = next;
     recordCurrentValue(trimmed);
     // One read-back for the value and the next column ("7.5, חנקה טפטפת").
-    readAloud(nextName ? `${trimmed}, ${nextName}` : trimmed);
+    const announcement = readValue ? [trimmed, nextName].filter(Boolean).join(', ') : nextName;
+    if (announcement) readAloud(announcement);
   };
+
+  /*
+   * A spoken number is held on its cell for a moment before the editor moves
+   * on: it is read back, and for NUMBER_HOLD_MS after that (longer while
+   * someone is still speaking) saying another number replaces it. Silence
+   * saves it and moves to the next cell, announcing that column.
+   */
+  const NUMBER_HOLD_MS = 2500;
+  // Longest wait past NUMBER_HOLD_MS for speech that is still going on.
+  const MAX_HOLD_EXTRA_MS = 8000;
+  type Hold = { value: string; row: number; col: number; timer: ReturnType<typeof setTimeout> | null };
+  const holdRef = useRef<Hold | null>(null);
+
+  const clearHold = () => {
+    const hold = holdRef.current;
+    holdRef.current = null;
+    if (hold?.timer) clearTimeout(hold.timer);
+    return hold;
+  };
+
+  /** Saves the held number now and moves on (the read-back already said it). */
+  const finishHold = () => {
+    const hold = clearHold();
+    if (hold) commitVoiceValue(hold.value, { readValue: false });
+  };
+  // Timers call the latest render's version.
+  const finishHoldRef = useRef(finishHold);
+  finishHoldRef.current = finishHold;
+
+  /** Keeps a held number in its own cell without moving (leaving, or voice off). */
+  function saveHeldNumber() {
+    const hold = clearHold();
+    if (!hold) return;
+    const row = sheetData.values[hold.row];
+    if (!row) return;
+    row[hold.col] = setValue(row[hold.col], hold.value);
+    handleSaveProgress();
+    toast({ title: `${t('editor.valueRecorded')}: ${hold.value}` });
+  }
+
+  const holdNumber = (value: string) => {
+    clearHold();
+    discardDraft();
+    const { row, col } = positionRef.current;
+    const hold: Hold = { value, row, col, timer: null };
+    holdRef.current = hold;
+    setValueNow(value);
+    readAloud(value, () => {
+      if (holdRef.current !== hold) return;
+      const waitUntil = Date.now() + NUMBER_HOLD_MS + MAX_HOLD_EXTRA_MS;
+      const check = () => {
+        if (holdRef.current !== hold) return;
+        if (voiceBusyRef.current && Date.now() < waitUntil) {
+          hold.timer = setTimeout(check, 250);
+          return;
+        }
+        finishHoldRef.current();
+      };
+      hold.timer = setTimeout(check, NUMBER_HOLD_MS);
+    });
+  };
+
+  useEffect(() => () => { clearHold(); }, []);
 
   // Always use the latest render's closure when the silence timer fires
   commitDraftRef.current = () => commitVoiceValue(currentValueRef.current);
@@ -578,18 +652,23 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     if (result.kind === 'command') {
       switch (result.command) {
         case 'skip':
+          // With a number held: "move on now".
+          if (holdRef.current) { finishHold(); break; }
           discardDraft();
           skipCurrentValue();
           setValueNow("");
           break;
         case 'back':
+          saveHeldNumber();
           discardDraft();
           moveToPreviousCell();
           setValueNow("");
           break;
         case 'delete':
           // Act immediately, and confirm out loud
-          if (isDraftRef.current) {
+          if (clearHold()) {
+            setValueNow("");
+          } else if (isDraftRef.current) {
             discardDraft();
             setValueNow("");
           } else {
@@ -599,11 +678,13 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
           break;
         case 'stop':
           // Keep any dictated text in the input (unsaved) so it can be saved by hand
+          saveHeldNumber();
           clearDraftTimer();
           setIsDraft(false);
           stopVoiceRecording();
           break;
         case 'save': {
+          clearHold(); // its value is in the input, saved below
           let value: string;
           if (isDraftRef.current) {
             value = [currentValueRef.current, result.rest].filter(Boolean).join(' ');
@@ -621,10 +702,13 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     }
 
     if (result.kind === 'number' && !isDraftRef.current) {
-      // A plain number is saved right away
-      commitVoiceValue(result.value);
+      // Held briefly: saying another number replaces it
+      holdNumber(result.value);
       return;
     }
+
+    // Text replaces a held number, as a dictation draft
+    clearHold();
 
     // Free text (or a number spoken in the middle of dictation) accumulates
     appendToDraft(result.kind === 'number' ? result.value : result.text);
@@ -634,6 +718,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
 
   const handleInputChange = (value: string) => {
     // Typing takes over from any pending dictation
+    clearHold();
     discardDraft();
     setCurrentValue(value);
   };
@@ -709,6 +794,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const stopVoiceRecording = async () => {
     if (isRecording) {
       console.log('Stopping voice recording...');
+      saveHeldNumber();
       stopSpeaking();
       await stopRecording();
     }
