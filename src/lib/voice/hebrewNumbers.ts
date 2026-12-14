@@ -98,7 +98,7 @@ const SOUND_ALIKE: Record<string, string> = {
   ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ',
   ק: 'כ', ח: 'כ', ט: 'ת', ס: 'ש',
 };
-const skeleton = (word: string): string =>
+export const skeleton = (word: string): string =>
   [...word].map(c => SOUND_ALIKE[c] ?? c).filter(c => !'אעהוי'.includes(c)).join('');
 
 // Skeleton → number word; skeletons shared by different meanings

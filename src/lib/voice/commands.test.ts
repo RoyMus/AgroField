@@ -108,4 +108,22 @@ describe('near misses of skip/back (Whisper returns a single guess)', () => {
   it('only in Hebrew', () => {
     expect(matchCommand('חזר', he, 'en')).toBeNull();
   });
+
+  it.each([
+    ['דאלג', 'skip'], ['טלג', 'skip'], ['כזור', 'back'], ['חאזור', 'back'],
+    ['מכק', 'delete'], ['מחאק', 'delete'], ['שמוור', 'save'], ['סמור', 'save'],
+    ['הפסיק', 'stop'], ['תעצר', 'stop'],
+  ])('sounds like a command: %s → %s', (text, cmd) => {
+    expect(matchCommand(text, he)?.command).toBe(cmd);
+  });
+
+  it('words that sound like a number stay numbers', () => {
+    expect(['אשר', 'מתאים', 'שיש', 'שמונא', 'שבוע'].filter(w => matchCommand(w, he))).toEqual([]);
+    // ...and short everyday words are not commands
+    expect(['קר', 'שם', 'נקי', 'צר', 'כר', 'סם'].filter(w => matchCommand(w, he))).toEqual([]);
+    // Inside a number "פסיק" is the decimal comma; on its own it is no number,
+    // and sounds like "הפסק".
+    expect(matchCommand('שתיים פסיק חמש', he)).toBeNull();
+    expect(matchCommand('פסיק', he)?.command).toBe('stop');
+  });
 });
