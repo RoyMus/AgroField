@@ -101,18 +101,18 @@ describe('voice entry: a spoken number is held briefly', () => {
     await say({ kind: 'number', value: '7' });
     expect(tts.spoken).toEqual(['7']);
     expect(value(1, 6)).toBe('');      // held, not saved yet
-    await flush(READ_MS + 2000);
+    await flush(READ_MS + 1000);
     expect(value(1, 6)).toBe('');      // still in the hold
-    await flush(600);
+    await flush(300);
     expect(value(1, 6)).toBe('7');
     expect(tts.spoken).toEqual(['7', 'חנקה']);
   });
 
   it('a number said again during the hold replaces it', async () => {
     await say({ kind: 'number', value: '7' });
-    await flush(READ_MS + 1500);
+    await flush(READ_MS + 1000);
     await say({ kind: 'number', value: '8' });
-    await flush(READ_MS + 2600);
+    await flush(READ_MS + 1300);
     expect(value(1, 6)).toBe('8');
     expect(value(1, 7)).toBe('');      // not pushed into the next column
     expect(tts.spoken).toEqual(['7', '8', 'חנקה']);
@@ -120,22 +120,22 @@ describe('voice entry: a spoken number is held briefly', () => {
 
   it('a number after the hold goes to the next column', async () => {
     await say({ kind: 'number', value: '7' });
-    await flush(READ_MS + 2600 + READ_MS);
+    await flush(READ_MS + 1300 + READ_MS);
     await say({ kind: 'number', value: '9' });
-    await flush(READ_MS + 2600);
+    await flush(READ_MS + 1300);
     expect(value(1, 6)).toBe('7');
     expect(value(1, 7)).toBe('9');
   });
 
   it('waits while speech is still being heard', async () => {
     await say({ kind: 'number', value: '7' });
-    await flush(READ_MS + 2000);
+    await flush(READ_MS + 1000);
     await act(async () => { voice.setBusy(true); }); // the user started saying something
-    await flush(3000);
+    await flush(2000);
     expect(value(1, 6)).toBe('');      // still waiting for it
     await say({ kind: 'number', value: '8' }); // it was a correction
     await act(async () => { voice.setBusy(false); });
-    await flush(READ_MS + 2600);
+    await flush(READ_MS + 1300);
     expect(value(1, 6)).toBe('8');
     expect(value(1, 7)).toBe('');
   });
@@ -160,7 +160,7 @@ describe('voice entry: a spoken number is held briefly', () => {
   it('"חזור" during the hold keeps the number in its cell', async () => {
     await say({ kind: 'number', value: '7' });
     await say({ kind: 'number', value: '7' });
-    await flush(READ_MS + 2600 + READ_MS); // saved, now on חנקה
+    await flush(READ_MS + 1300 + READ_MS); // saved, now on חנקה
     await say({ kind: 'number', value: '5' });
     await flush(READ_MS);
     await say({ kind: 'command', command: 'back', rest: '' });
@@ -185,5 +185,14 @@ describe('voice entry: a spoken number is held briefly', () => {
     expect(value(1, 6)).toBe('7');
     await flush(5000);
     expect(value(1, 7)).toBe('');
+  });
+
+  it('waits for speech still going on at most 3 s past the hold', async () => {
+    await say({ kind: 'number', value: '7' });
+    await act(async () => { voice.setBusy(true); }); // noise that never ends
+    await flush(READ_MS + 1200 + 2500);
+    expect(value(1, 6)).toBe('');
+    await flush(700);
+    expect(value(1, 6)).toBe('7');
   });
 });
