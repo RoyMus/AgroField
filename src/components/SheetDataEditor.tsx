@@ -129,6 +129,8 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   // Speech heard or still being transcribed: a held number waits for it.
   const voiceBusyRef = useRef(false);
   voiceBusyRef.current = !!(isProcessing || isHearingSpeech);
+  const isListeningRef = useRef(isListening);
+  isListeningRef.current = isListening;
   const dataRows = sheetData.values.slice(0, commentIndex);
   // Latest values for use inside timers.
   const currentValueRef = useRef(currentValue);
@@ -577,13 +579,16 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
 
   /*
    * A spoken number is held on its cell for a moment before the editor moves
-   * on: it is read back, and for NUMBER_HOLD_MS after that (longer while
-   * someone is still speaking) saying another number replaces it. Silence
-   * saves it and moves to the next cell, announcing that column.
+   * on: it is read back, and for NUMBER_HOLD_MS once the mic listens again,
+   * saying another number replaces it. Silence saves it and moves to the next
+   * cell, announcing that column. A correction already being spoken or
+   * transcribed when the time is up is waited for, briefly.
    */
-  const NUMBER_HOLD_MS = 2500;
-  // Longest wait past NUMBER_HOLD_MS for speech that is still going on.
-  const MAX_HOLD_EXTRA_MS = 8000;
+  const NUMBER_HOLD_MS = 1200;
+  // Longest wait for the mic to listen again after the read-back.
+  const MAX_MIC_WAIT_MS = 2000;
+  // Longest wait past NUMBER_HOLD_MS for a correction in progress.
+  const MAX_HOLD_EXTRA_MS = 3000;
   type Hold = { value: string; row: number; col: number; timer: ReturnType<typeof setTimeout> | null };
   const holdRef = useRef<Hold | null>(null);
 
@@ -623,16 +628,24 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     setValueNow(value);
     readAloud(value, () => {
       if (holdRef.current !== hold) return;
-      const waitUntil = Date.now() + NUMBER_HOLD_MS + MAX_HOLD_EXTRA_MS;
-      const check = () => {
+      const micBy = Date.now() + MAX_MIC_WAIT_MS;
+      const check = (waitUntil: number) => {
         if (holdRef.current !== hold) return;
         if (voiceBusyRef.current && Date.now() < waitUntil) {
-          hold.timer = setTimeout(check, 250);
+          hold.timer = setTimeout(() => check(waitUntil), 100);
           return;
         }
         finishHoldRef.current();
       };
-      hold.timer = setTimeout(check, NUMBER_HOLD_MS);
+      const startHold = () => {
+        hold.timer = setTimeout(() => check(Date.now() + MAX_HOLD_EXTRA_MS), NUMBER_HOLD_MS);
+      };
+      const waitForMic = () => {
+        if (holdRef.current !== hold) return;
+        if (isListeningRef.current || Date.now() >= micBy) startHold();
+        else hold.timer = setTimeout(waitForMic, 100);
+      };
+      waitForMic();
     });
   };
 
