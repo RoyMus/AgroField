@@ -1,4 +1,4 @@
-import { normalizeHebrew } from './hebrewNumbers';
+import { normalizeHebrew, parseHebrewNumber, skeleton } from './hebrewNumbers';
 
 export type CommandName = 'skip' | 'back' | 'delete' | 'save' | 'stop';
 
@@ -31,13 +31,19 @@ export const tokenize = (text: string): string[] =>
   text.split(/\s+/).map(normalizeWord).filter(Boolean);
 
 /*
- * Near misses. A one-word utterance that is one letter away from "skip" or
- * "back" ("דלק", "דלת", "חזר", "אחור"), or one with a prefix ("תדלג",
- * "לחזור", "ודלג"), counts as that command. Whisper returns a single guess,
- * so a slightly misheard command would otherwise be typed into the cell. Only
- * for moving between cells: a misheard "delete" or "stop" would cost more.
+ * Near misses. Whisper returns a single guess, so a slightly misheard
+ * command would otherwise be typed into the cell. A one-word utterance
+ * counts as a command when:
+ * - it sounds like a command word: same consonant skeleton (at least three
+ *   consonants), with letters that sound alike merged (as for numbers):
+ *   "דאלג", "חאזור", "סמור";
+ * - or it is one letter away from "skip" or "back" ("דלק", "דלת", "חזר",
+ *   "אחור"); only these two, since moving is easily undone;
+ * - either of the above after a prefix ("תדלג", "לחזור", "ודלג").
+ * A word that reads as a number is never a command: numbers come first.
  */
 const FUZZY_COMMANDS: CommandName[] = ['skip', 'back'];
+const SOUND_COMMANDS: CommandName[] = ['stop', 'skip', 'back', 'delete', 'save'];
 const HEBREW_PREFIXES = /^[ותל]/;
 
 const editDistance = (a: string, b: string): number => {
@@ -65,6 +71,14 @@ const fuzzyCommand = (
     for (const word of lists[c]) {
       if (word.length < 3) continue;
       if (forms.some(f => f === word)) return c;
+    }
+  }
+  // Two consonants match too many words (קר, שם, נקי): at least three.
+  const sounds = forms.map(skeleton).filter(k => k.length >= 3);
+  for (const c of SOUND_COMMANDS) {
+    for (const word of lists[c]) {
+      const key = skeleton(word);
+      if (key.length >= 3 && sounds.includes(key)) return c;
     }
   }
   for (const c of FUZZY_COMMANDS) {
@@ -128,7 +142,7 @@ export const matchCommand = (
         if (lists[c].includes(tokens[i])) return { command: c, rest: restWithout(i) };
       }
     }
-    if (tokens.length === 1 && lang.startsWith('he')) {
+    if (tokens.length === 1 && lang.startsWith('he') && parseHebrewNumber(tokens[0]) === null) {
       const near = fuzzyCommand(tokens[0], lists);
       if (near) return { command: near, rest: '' };
     }
