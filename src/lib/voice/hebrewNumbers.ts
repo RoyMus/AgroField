@@ -85,6 +85,41 @@ const joinSplitWords = (text: string) =>
 
 type Token = Lex | { kind: 'digits'; text: string };
 
+/*
+ * Matching by sound: Whisper often writes a number as a word that sounds
+ * like it (מתאים for מאתיים, אשר for עשר, שיש for שש). A word's skeleton
+ * keeps only its consonants, with letters that sound alike merged; a word
+ * whose skeleton is that of exactly one number word is read as that number.
+ * This runs only for words that are not number words themselves, and a
+ * transcript is a number only if every word in it is: in a data-entry field
+ * a number is the likelier meaning.
+ */
+const SOUND_ALIKE: Record<string, string> = {
+  ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ',
+  ק: 'כ', ח: 'כ', ט: 'ת', ס: 'ש',
+};
+const skeleton = (word: string): string =>
+  [...word].map(c => SOUND_ALIKE[c] ?? c).filter(c => !'אעהוי'.includes(c)).join('');
+
+// Skeleton → number word; skeletons shared by different meanings
+// (מאת 100 / מאות hundreds) are left out.
+const BY_SOUND = new Map<string, Lex | null>();
+const indexBySound = () => {
+  for (const [word, lex] of Object.entries(HE_LEXICON)) {
+    const key = skeleton(word);
+    if (key.length < 2) continue; // too short to tell apart (מה, מי…)
+    const seen = BY_SOUND.get(key);
+    if (seen === undefined) BY_SOUND.set(key, lex);
+    else if (seen && JSON.stringify(seen) !== JSON.stringify(lex)) BY_SOUND.set(key, null);
+  }
+};
+
+const soundsLike = (word: string): Lex | undefined => {
+  if (!/^[א-ת]+$/.test(word)) return undefined;
+  if (BY_SOUND.size === 0) indexBySound();
+  return BY_SOUND.get(skeleton(word)) ?? undefined;
+};
+
 const lookupHebrew = (word: string): Lex | undefined => {
   if (HE_LEXICON[word]) return HE_LEXICON[word];
   // Conjunction prefix: "ושלוש", "וחצי", "ועשרים"
@@ -94,7 +129,7 @@ const lookupHebrew = (word: string): Lex | undefined => {
     // "ושש" may be written "וששה" etc.; also handle a doubled vav ("וו")
     if (rest.startsWith('ו') && HE_LEXICON[rest.slice(1)]) return HE_LEXICON[rest.slice(1)];
   }
-  return undefined;
+  return soundsLike(word);
 };
 
 /** Splits a transcript into raw words, turning literal decimal dots into a marker. */
