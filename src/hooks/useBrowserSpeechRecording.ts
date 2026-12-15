@@ -1,6 +1,4 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { logVoiceEvent as trace } from '@/lib/voice/missLog';
-import { isReadBackEnabled } from '@/lib/voice/readBack';
 import { classifyTranscript, joinSegments, Segment } from '@/lib/voice/classify';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
@@ -65,13 +63,6 @@ const wordsOf = (segments: Segment[]) =>
 /** True if the text has an actual letter or digit (iOS sometimes shows just "."). */
 const hasContent = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
-/** After a read-back, a short pause before listening again, so iOS can hand the audio back to the mic. */
-const RESUME_AFTER_SPEECH_MS = 300;
-/** Longest wait for a stopped session to end before speaking anyway. */
-const RELEASE_TIMEOUT_MS = 800;
-/** After the session ended, a moment more before the app speaks. */
-const SPEAK_AFTER_RELEASE_MS = 150;
-
 const getRecognitionCtor = () =>
   typeof window === 'undefined' ? undefined : window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -93,9 +84,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
   // All mutable state lives here, so the controller below is created once.
   const s = useRef({
     wanted: false,      // voice mode is on (user intent)
-    muted: false,       // a value is being read aloud: no session meanwhile
-    released: null as Promise<void> | null, // resolves once a muted session let go of the mic
-    held: null as MediaStream | null, // mic kept open while voice mode is on (read-back)
     rec: null as SpeechRecognition | null, // the current session's recognizer
     startedAt: 0,
     lastEventAt: 0,
@@ -122,28 +110,23 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     };
 
     /** Drops the current recognizer immediately. Not used in the normal flow. */
-    const kill = (why: string, waitFor?: SpeechRecognition) => {
+    const kill = () => {
       clearPhrase();
       const rec = s.rec;
-      if (rec) trace('kill', { why, lived: Date.now() - s.startedAt, confirmed: s.confirmed });
       s.rec = null;
       setInterim('');
       setIsListening(false);
       if (!rec) return;
-      rec.onstart = rec.onresult = null;
-      // Keep the end/error handlers of a session the caller waits on.
-      if (rec !== waitFor) rec.onerror = rec.onend = null;
+      rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
       try { rec.abort(); } catch { /* already stopped */ }
     };
 
     /** Turns voice mode off and shows an error. */
     const fail = (code: string) => {
       console.error('Speech recognition stopped:', code);
-      trace('fail', { code });
       s.wanted = false;
       clearRestart();
-      kill('fail');
-      releaseMic();
+      kill();
       setIsRecording(false);
       setError(code);
     };
@@ -178,7 +161,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     const deliver = (alternatives: string[]) => {
       if (!alternatives.length || !alternatives[0]?.trim()) return;
-      trace('heard', { text: alternatives[0].trim() });
       setLastHeard({ text: alternatives[0].trim(), at: Date.now() });
       const classified = classifyTranscript(alternatives, configRef.current);
       if (classified) resultCallbackRef.current?.(classified);
@@ -193,7 +175,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
       s.rec = null;
       setIsListening(false);
-      trace('end', { lived, confirmed: s.confirmed, segments: segments.length });
       deliverPending();
       if (!s.wanted) return;
 
@@ -208,7 +189,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     const startSession = () => {
       clearRestart();
-      if (!s.wanted || s.muted || s.rec) return;
+      if (!s.wanted || s.rec) return;
       const Ctor = getRecognitionCtor();
       if (!Ctor) return fail('unsupported');
 
@@ -221,7 +202,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.maxAlternatives = 5;
 
       s.rec = rec;
-      trace('session', { continuous: rec.continuous });
       s.startedAt = s.lastEventAt = Date.now();
       s.confirmed = false;
       s.segments = [];
@@ -232,7 +212,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.onstart = () => {
         if (!current()) return;
         s.confirmed = true;
-        trace('onstart', { after: Date.now() - s.startedAt, held: !!s.held });
         s.lastEventAt = Date.now();
         setIsListening(true);
       };
@@ -276,7 +255,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.onerror = (event) => {
         if (!current()) return;
         const code = event.error;
-        trace('error', { code, lived: Date.now() - s.startedAt });
         if (FATAL_ERRORS.includes(code) || (FATAL_UNTIL_WORKING.includes(code) && !s.everWorked)) return fail(code);
         if (!SILENT_ERRORS.includes(code)) {
           console.warn('Speech recognition error:', code);
@@ -290,7 +268,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       try {
         rec.start();
       } catch (e) {
-        trace('start-threw', { message: e instanceof Error ? e.message : String(e) });
         s.rec = null;
         scheduleRestart(1000);
       }
@@ -298,18 +275,18 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     /** Safety net: replaces a session that never started or went quiet for long. */
     const watchdog = () => {
-      if (!s.wanted || s.muted) return;
+      if (!s.wanted) return;
       if (!s.rec) {
         if (!s.restartTimer) startSession();
         return;
       }
       const now = Date.now();
       if (!s.confirmed && now - s.startedAt > START_TIMEOUT_MS) {
-        kill('never-started');
+        kill();
         startSession();
       } else if (!s.rec.continuous && now - s.lastEventAt > SILENCE_TIMEOUT_MS) {
         // (A continuous session is quiet whenever the user is; leave it.)
-        kill('silent');
+        kill();
         startSession();
       }
     };
@@ -321,8 +298,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         return;
       }
       clearRestart();
-      kill('restart-voice');
-      trace('voice-on');
+      kill();
       Object.assign(s, { wanted: true, everWorked: false, quickEnds: 0, emptySessions: 0, transientErrors: 0 });
       setIsRecording(true);
       // start() must run synchronously in the tap handler (iOS needs the user
@@ -331,90 +307,16 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         .then(status => { if (status.state === 'denied' && s.wanted && !s.everWorked) fail('not-allowed'); })
         .catch(() => { /* Permissions API or 'microphone' not supported */ });
       startSession();
-      if (isReadBackEnabled()) holdMic();
-    };
-
-    /**
-     * With read-back, keep a mic stream open while voice mode is on, like the
-     * Whisper engine does (and read-back works there). Field log: once Safari
-     * had spoken, every later recognition session on iPhone heard nothing.
-     * Holding the mic should keep the page set up to record and play.
-     */
-    const holdMic = () => {
-      if (s.held || !navigator.mediaDevices?.getUserMedia) return;
-      const since = Date.now();
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
-        if (!s.wanted) { stream.getTracks().forEach(t => t.stop()); return; }
-        s.held = stream;
-        const track = stream.getAudioTracks()[0];
-        trace('mic-held', { after: Date.now() - since });
-        if (track) {
-          track.onmute = () => trace('held-mic-muted');
-          track.onunmute = () => trace('held-mic-unmuted');
-          track.onended = () => trace('held-mic-ended');
-        }
-        // A session started before the mic was held: start it afresh.
-        if (s.rec && !s.muted && !s.everWorked) {
-          kill('mic-held');
-          scheduleRestart(RESUME_AFTER_SPEECH_MS);
-        }
-      }).catch(e => trace('mic-hold-failed', { name: e instanceof Error ? e.name : String(e) }));
-    };
-
-    const releaseMic = () => {
-      s.held?.getTracks().forEach(t => t.stop());
-      s.held = null;
     };
 
     const stop = () => {
       s.wanted = false;
-      s.muted = false;
       clearRestart();
-      kill('voice-off');
-      releaseMic();
-      trace('voice-off');
+      kill();
       setIsRecording(false);
     };
 
-    /**
-     * Read-back. Speaking while the recognizer listens left iOS deaf, so the
-     * session is ended before the app speaks (what it heard was already
-     * delivered) and a fresh one starts once it is done.
-     */
-    const setMuted = (muted: boolean): void | Promise<void> => {
-      if (muted === s.muted) return s.released ?? undefined;
-      s.muted = muted;
-      trace(muted ? 'mute' : 'unmute');
-      if (!muted) {
-        if (s.wanted) scheduleRestart(RESUME_AFTER_SPEECH_MS);
-        return;
-      }
-      clearRestart();
-      const rec = s.rec;
-      if (!rec) return;
-      // Speaking before iOS has let go of the mic cut the speech short and
-      // left every later session deaf (field log): wait for the session to
-      // end, then a little more.
-      const since = Date.now();
-      const released = new Promise<void>(resolve => {
-        let done = false;
-        const finish = (how: string) => {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          trace('released', { how, after: Date.now() - since });
-          setTimeout(() => { if (s.released === released) s.released = null; resolve(); }, SPEAK_AFTER_RELEASE_MS);
-        };
-        const timer = setTimeout(() => finish('timeout'), RELEASE_TIMEOUT_MS);
-        rec.onend = () => finish('onend');
-        rec.onerror = () => finish('onerror');
-      });
-      s.released = released;
-      kill('mute', rec);
-      return released;
-    };
-
-    return { start, stop, watchdog, setMuted };
+    return { start, stop, watchdog };
   }, [s]);
 
   useEffect(() => {
@@ -444,6 +346,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     lastHeard,
     isProcessing: false,
     onResult,
-    setMuted: ctl.setMuted,
+    // Speaking while this engine listens is what left iOS deaf: no read-back.
+    setMuted: null,
   };
 };

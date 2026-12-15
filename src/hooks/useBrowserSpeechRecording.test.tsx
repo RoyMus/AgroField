@@ -2,10 +2,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, Root } from 'react-dom/client';
-const traced = vi.hoisted(() => ({ events: [] as { event: string; [k: string]: unknown }[] }));
-vi.mock('@/lib/voice/missLog', () => ({
-  logVoiceEvent: (event: string, detail: object = {}) => { traced.events.push({ event, ...detail }); },
-}));
 import { useBrowserSpeechRecording as useVoiceRecording } from './useBrowserSpeechRecording';
 import type { VoiceRecordingConfig } from '@/lib/voice/types';
 
@@ -64,12 +60,10 @@ let hook: Hook;
 let root: Root;
 let container: HTMLDivElement;
 let results: unknown[];
-/** Runs after each delivered result (the app reacting to it). */
-let afterResult: (() => void) | null = null;
 
 const Harness = () => {
   hook = useVoiceRecording(config);
-  hook.onResult(r => { results.push(r); afterResult?.(); });
+  hook.onResult(r => results.push(r));
   return null;
 };
 
@@ -91,7 +85,6 @@ beforeEach(async () => {
   FakeRecognition.instances = [];
   FakeRecognition.swallowNextStart = false;
   results = [];
-  afterResult = null;
   (window as unknown as { webkitSpeechRecognition: unknown }).webkitSpeechRecognition = FakeRecognition;
   container = document.createElement('div');
   root = createRoot(container);
@@ -271,118 +264,6 @@ describe('useVoiceRecording', () => {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)');
     });
     afterEach(() => { vi.restoreAllMocks(); });
-
-    it('read-back: ends the session while the app speaks, listens again after', async () => {
-      // The app reads each value back: mute on delivery, unmute when speech is done.
-      let mutedSince = -1;
-      afterResult = () => { hook.setMuted!(true); mutedSince = Date.now(); };
-      await run(() => { hook.startRecording(); });
-      await advance(700);
-      const first = rec();
-      await run(() => emit(first, [['five', true]]));
-      await advance(1300);
-      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
-      expect(first.running).toBe(false);       // stopped before speaking
-      expect(hook.isListening).toBe(false);
-      await advance(3000);                       // still speaking: no new session, watchdog quiet
-      expect(FakeRecognition.instances).toHaveLength(1);
-      expect(mutedSince).toBeGreaterThan(0);
-      await run(() => hook.setMuted!(false));    // done speaking
-      await advance(400);
-      expect(FakeRecognition.instances).toHaveLength(2);
-      const second = rec();
-      expect(second.running).toBe(true);
-      await run(() => emit(second, [['five', true]]));
-      await advance(1300);
-      expect(results).toHaveLength(2);           // the next value is heard as usual
-    });
-
-    it('a session muted while starting is replaced by a fresh one (unlock speech at the tap)', async () => {
-      await run(() => { hook.startRecording(); });
-      const first = rec();
-      await run(() => { hook.setMuted!(true); hook.setMuted!(false); });
-      expect(first.running).toBe(false);
-      await advance(400);
-      expect(FakeRecognition.instances).toHaveLength(2);
-      await advance(100);
-      await run(() => emit(rec(), [['five', true]]));
-      await advance(1300);
-      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
-    });
-
-    it('logs what the engine does, for diagnostics', async () => {
-      traced.events = [];
-      afterResult = () => hook.setMuted!(true);
-      await run(() => { hook.startRecording(); });
-      await advance(700);
-      await run(() => emit(rec(), [['five', true]]));
-      await advance(2300);                       // delivered, then the mic released
-      await run(() => hook.setMuted!(false));
-      await advance(400);
-      expect(traced.events.map(e => e.event)).toEqual(
-        ['voice-on', 'session', 'onstart', 'heard', 'mute', 'kill', 'released', 'unmute', 'session', 'onstart'],
-      );
-      expect(traced.events.find(e => e.event === 'heard')).toMatchObject({ text: 'five' });
-      expect(traced.events.find(e => e.event === 'kill')).toMatchObject({ why: 'mute', confirmed: true });
-    });
-
-    it('muting resolves only once the session let go of the mic', async () => {
-      await run(() => { hook.startRecording(); });
-      await advance(700);
-      const r = rec();
-      // This engine ends the session when aborted (iOS does).
-      r.abort = () => { r.running = false; setTimeout(() => r.onend?.(), 300); };
-      let ready = false;
-      await run(() => { void (hook.setMuted!(true) as Promise<void>).then(() => { ready = true; }); });
-      await advance(200);
-      expect(ready).toBe(false);                 // still ending
-      await advance(300);                        // ended + a moment more
-      expect(ready).toBe(true);
-    });
-
-    it('muting gives up waiting if the session never reports its end', async () => {
-      await run(() => { hook.startRecording(); });
-      await advance(700);
-      let ready = false;
-      await run(() => { void (hook.setMuted!(true) as Promise<void>).then(() => { ready = true; }); });
-      await advance(800);
-      expect(ready).toBe(false);
-      await advance(200);
-      expect(ready).toBe(true);
-    });
-
-    it('with read-back, keeps a mic stream open during voice mode, then a fresh session', async () => {
-      const track = { stop: vi.fn(), onmute: null, onunmute: null, onended: null };
-      const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
-      const getUserMedia = vi.fn(async () => stream);
-      Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
-      try {
-        traced.events = [];
-        await run(() => { hook.startRecording(); });
-        expect(getUserMedia).toHaveBeenCalledTimes(1);
-        await advance(400);
-        expect(traced.events.map(e => e.event)).toContain('mic-held');
-        expect(FakeRecognition.instances).toHaveLength(2); // restarted once the mic was held
-        await run(() => emit(rec(), [['five', true]]));
-        await advance(1300);
-        expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
-        await run(() => { hook.stopRecording(); });
-        expect(track.stop).toHaveBeenCalled();
-      } finally {
-        delete (navigator as unknown as { mediaDevices?: unknown }).mediaDevices;
-      }
-    });
-
-    it('stopping voice mode while muted does not start listening again', async () => {
-      await run(() => { hook.startRecording(); });
-      await advance(700);
-      await run(() => hook.setMuted!(true));
-      await run(() => { hook.stopRecording(); });
-      await run(() => hook.setMuted!(false));
-      await advance(3000);
-      expect(FakeRecognition.instances).toHaveLength(1);
-      expect(hook.isRecording).toBe(false);
-    });
 
     it('uses one session and delivers each phrase after a pause, without ending it', async () => {
       await run(() => { hook.startRecording(); });

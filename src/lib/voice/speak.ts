@@ -100,33 +100,18 @@ export const stopSpeaking = () => {
   if (canSpeak()) window.speechSynthesis.cancel();
 };
 
-/** Longest the silent unlock utterance is taken to last. */
-const UNLOCK_DONE_MS = 1000;
-
 /**
  * iOS only lets a page speak after it has spoken from a tap: speak a silent
  * utterance from the mic tap. Once per page: this speech, played while the
  * mic was starting, left the new mic delivering only silence on an iPhone
- * (field log, voice mode turned off and on again). onDone runs once it has
- * played; returns whether it played (false when already unlocked).
+ * (field log, voice mode turned off and on again).
  */
-export const unlockSpeech = (onDone?: () => void): boolean => {
-  if (!canSpeak() || unlocked) return false;
+export const unlockSpeech = () => {
+  if (!canSpeak() || unlocked) return;
   unlocked = true;
   const u = new SpeechSynthesisUtterance(' ');
   u.volume = 0;
-  let done = false;
-  const finish = () => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    onDone?.();
-  };
-  // onend is not always delivered.
-  const timer = setTimeout(finish, UNLOCK_DONE_MS);
-  u.onend = u.onerror = finish;
   window.speechSynthesis.speak(u);
-  return true;
 };
 
 // Voices load asynchronously in some browsers; touch the list early.
