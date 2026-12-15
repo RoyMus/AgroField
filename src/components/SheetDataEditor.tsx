@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { useVoiceRecording, VoiceResult } from "@/hooks/useVoiceRecording";
+import { useVoiceRecording, getVoiceEngine, VoiceResult } from "@/hooks/useVoiceRecording";
 import { parseNumber } from "@/lib/voice/hebrewNumbers";
 import { speak, stopSpeaking, unlockSpeech } from "@/lib/voice/speak";
 import { isReadBackEnabled } from "@/lib/voice/readBack";
@@ -723,7 +723,16 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     if (!isRecording) {
       console.log('Starting voice recording...');
       // Inside the tap: iOS only allows speech once the page has spoken from a gesture.
-      if (setMuted && isReadBackEnabled()) unlockSpeech();
+      // That speech, played while the recognizer starts, leaves the phone's own
+      // recognizer deaf on iPhone: once it has played, listen afresh.
+      if (setMuted && isReadBackEnabled()) {
+        const restartListening = getVoiceEngine() === 'browser';
+        unlockSpeech(() => {
+          if (!restartListening) return;
+          setMuted(true);
+          setMuted(false);
+        });
+      }
       await startRecording();
       toast({
         title: t('editor.recordingStarted'),

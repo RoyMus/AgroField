@@ -284,13 +284,26 @@ describe('useVoiceRecording', () => {
       expect(FakeRecognition.instances).toHaveLength(1);
       expect(mutedSince).toBeGreaterThan(0);
       await run(() => hook.setMuted!(false));    // done speaking
-      await advance(200);
+      await advance(400);
       expect(FakeRecognition.instances).toHaveLength(2);
       const second = rec();
       expect(second.running).toBe(true);
       await run(() => emit(second, [['five', true]]));
       await advance(1300);
       expect(results).toHaveLength(2);           // the next value is heard as usual
+    });
+
+    it('a session muted while starting is replaced by a fresh one (unlock speech at the tap)', async () => {
+      await run(() => { hook.startRecording(); });
+      const first = rec();
+      await run(() => { hook.setMuted!(true); hook.setMuted!(false); });
+      expect(first.running).toBe(false);
+      await advance(400);
+      expect(FakeRecognition.instances).toHaveLength(2);
+      await advance(100);
+      await run(() => emit(rec(), [['five', true]]));
+      await advance(1300);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
     });
 
     it('stopping voice mode while muted does not start listening again', async () => {

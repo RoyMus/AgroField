@@ -87,4 +87,26 @@ describe('unlockSpeech', () => {
     unlockSpeech();
     expect(unlocks()).toHaveLength(2);
   });
+
+  it('tells when the unlock has played, once; also if onend never comes', () => {
+    stopSpeaking();
+    speak('x', opts);
+    vi.advanceTimersByTime(1300); // never started: unlock again allowed
+    const done = vi.fn();
+    expect(unlockSpeech(done)).toBe(true);
+    expect(done).not.toHaveBeenCalled();
+    unlocks()[unlocks().length - 1].onend?.();
+    unlocks()[unlocks().length - 1].onend?.();
+    expect(done).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(2000);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(unlockSpeech(done)).toBe(false); // already unlocked: nothing played
+
+    speak('y', opts);
+    vi.advanceTimersByTime(1300);
+    const late = vi.fn();
+    unlockSpeech(late);
+    vi.advanceTimersByTime(1000);         // no onend: the timeout settles it
+    expect(late).toHaveBeenCalledTimes(1);
+  });
 });

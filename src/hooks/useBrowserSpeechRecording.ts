@@ -64,7 +64,7 @@ const wordsOf = (segments: Segment[]) =>
 const hasContent = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
 /** After a read-back, a short pause before listening again, so iOS can hand the audio back to the mic. */
-const RESUME_AFTER_SPEECH_MS = 150;
+const RESUME_AFTER_SPEECH_MS = 300;
 
 const getRecognitionCtor = () =>
   typeof window === 'undefined' ? undefined : window.SpeechRecognition || window.webkitSpeechRecognition;

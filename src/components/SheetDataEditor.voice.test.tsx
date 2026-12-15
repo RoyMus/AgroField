@@ -17,7 +17,7 @@ const voice = vi.hoisted(() => ({
 vi.mock('@/hooks/useVoiceRecording', async () => {
   const { useSyncExternalStore } = await import('react');
   const subscribe = (l: () => void) => { voice.listeners.add(l); return () => { voice.listeners.delete(l); }; };
-  return { useVoiceRecording: () => ({
+  return { getVoiceEngine: () => 'whisper', useVoiceRecording: () => ({
     isRecording: true,
     startRecording: async () => {},
     stopRecording: async () => {},
