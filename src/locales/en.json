@@ -108,7 +108,8 @@
     "ttsUnavailable": "Read-back isn't playing",
     "ttsUnavailableDesc": "Voice input still works. To hear values read back, check the volume and, on iPhone, that silent mode is off.",
     "readBackOn": "Reading values aloud",
-    "readBackOff": "Read-back off"
+    "readBackOff": "Read-back off",
+    "notUnderstood": "Didn't catch that, say it again"
   },
   "fetch": {
     "errorTitle": "Error",

@@ -4,6 +4,8 @@ import { useVoiceRecording, VoiceResult } from "@/hooks/useVoiceRecording";
 import { parseNumber } from "@/lib/voice/hebrewNumbers";
 import { speak, stopSpeaking, unlockSpeech } from "@/lib/voice/speak";
 import { isReadBackEnabled } from "@/lib/voice/readBack";
+import { isNumberColumn } from "@/lib/voice/numberColumn";
+import { logMiss } from "@/lib/voice/missLog";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { getData } from "@/hooks/getData";
 import ProgressStats from "./ProgressStats";
@@ -624,6 +626,20 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
       // A plain number is saved right away
       commitVoiceValue(result.value);
       return;
+    }
+
+    // In a number column, words that are no number are a misheard number:
+    // say so, leave the cell alone, and log it so the case can be fixed.
+    if (result.kind === 'text' && !isDraftRef.current) {
+      const { col } = positionRef.current;
+      const header = getValue(headers[col]);
+      const values = dataRows.slice(headersRowIndex).map(row => getValue(row[col]));
+      if (isNumberColumn(header, values)) {
+        logMiss({ heard: result.text, column: header }, copiedFileId);
+        toast({ title: t('voice.notUnderstood'), description: result.text });
+        readAloud(t('voice.notUnderstood'));
+        return;
+      }
     }
 
     // Free text (or a number spoken in the middle of dictation) accumulates

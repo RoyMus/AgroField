@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, Root } from 'react-dom/client';
+import type { VoiceResult } from '@/lib/voice/types';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** The voice engine, driven by the test: results are handed in directly. */
+const voice = vi.hoisted(() => ({
+  onResult: null as ((r: VoiceResult) => void) | null,
+  busy: false,
+  listeners: new Set<() => void>(),
+  setBusy(b: boolean) { voice.busy = b; voice.listeners.forEach(l => l()); },
+  muted: [] as boolean[],
+}));
+vi.mock('@/hooks/useVoiceRecording', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (l: () => void) => { voice.listeners.add(l); return () => { voice.listeners.delete(l); }; };
+  return { useVoiceRecording: () => ({
+    isRecording: true,
+    startRecording: async () => {},
+    stopRecording: async () => {},
+    error: null,
+    interim: '',
+    isListening: true,
+    isProcessing: false,
+    isHearingSpeech: useSyncExternalStore(subscribe, () => voice.busy),
+    lastHeard: null,
+    onResult: (cb: (r: VoiceResult) => void) => { voice.onResult = cb; },
+    setMuted: (m: boolean) => { voice.muted.push(m); },
+  }) };
+});
+/** Read-backs: recorded, and finished READ_MS after they start. */
+const READ_MS = 1000;
+const tts = vi.hoisted(() => ({ spoken: [] as string[] }));
+vi.mock('@/lib/voice/speak', () => ({
+  speak: (text: string, { onDone }: { onDone?: (r: string) => void }) => {
+    tts.spoken.push(text);
+    setTimeout(() => onDone?.('played'), 1000);
+  },
+  stopSpeaking: () => {},
+  unlockSpeech: () => {},
+}));
+vi.mock('@/hooks/useGoogleDrive', () => ({ useGoogleDrive: () => ({ getAccessToken: async () => 'token' }) }));
+const misses = vi.hoisted(() => ({ logged: [] as unknown[] }));
+vi.mock('@/lib/voice/missLog', () => ({ logMiss: (m: unknown, sheet?: string) => { misses.logged.push({ ...(m as object), sheet }); } }));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: { functions: { invoke: async () => ({ data: null, error: null }) } } }));
+
+import '@/i18n';
+import { LanguageProvider } from '@/contexts/LanguageContext';
+import SheetDataEditor from './SheetDataEditor';
+
+const cell = (v: string) => ({ original: v, modified: null, formatting: {}, saved: false });
+// Headers row, two data rows, then an empty row. Columns 6-8 are entered.
+let stateColumn = ['', ''];
+const makeSheet = () => ({
+  sheetName: 'גיליון',
+  values: [
+    ['שורה', 'b', 'c', 'd', 'e', '', 'שתיל', 'מצב', 'הערות', '', 'z'],
+    ['1', '', '', '', '', '', '', stateColumn[0], '', '', ''],
+    ['2', '', '', '', '', '', '', stateColumn[1], '', '', ''],
+    ['', '', '', '', '', '', '', '', '', '', ''],
+  ].map(r => r.map(cell)),
+});
+
+let root: Root;
+let sheet: ReturnType<typeof makeSheet>;
+let saves: number;
+const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+const say = async (r: VoiceResult) => { await act(async () => { voice.onResult!(r); }); };
+const value = (row: number, col: number) => {
+  const c = sheet.values[row][col] as { original: string; modified: string | null };
+  return c.modified ?? c.original;
+};
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  localStorage.setItem('agrofield_language', 'he');
+  tts.spoken = [];
+  voice.busy = false;
+  voice.listeners.clear();
+  voice.muted = [];
+  saves = 0;
+  misses.logged = [];
+  sheet = makeSheet();
+  const div = document.createElement('div');
+  document.body.appendChild(div);
+  root = createRoot(div);
+  await act(async () => {
+    root.render(createElement(LanguageProvider, null, createElement(SheetDataEditor, {
+      sheetData: sheet as never,
+      onSaveProgress: () => {}, onSaveToNewSheet: () => {}, onFetchSheetData: () => {},
+      handleSaveProgress: () => { saves++; },
+      copiedFileId: 'file',
+    })));
+  });
+  await flush(2000); // the first column's announcement
+  tts.spoken = [];
+});
+afterEach(() => { act(() => root.unmount()); vi.useRealTimers(); });
+
+describe('voice entry in number columns', () => {
+  afterEach(() => { stateColumn = ['', '']; });
+
+  it('a number is saved and the next column announced', async () => {
+    await say({ kind: 'number', value: '7' });
+    expect(value(1, 6)).toBe('7');
+    expect(tts.spoken).toEqual(['7, מצב']);
+  });
+
+  it('words that are no number are not written: "לא הבנתי", logged, same cell', async () => {
+    await say({ kind: 'text', text: 'מתי אם ועשו' });
+    await flush(5000);
+    expect(value(1, 6)).toBe('');
+    expect(tts.spoken).toHaveLength(1);
+    expect(tts.spoken[0]).toMatch(/לא הבנתי|catch that/); // "say it again", in the UI language
+    expect(misses.logged).toEqual([{ heard: 'מתי אם ועשו', column: 'שתיל', sheet: 'file' }]);
+    await flush(READ_MS);
+    await say({ kind: 'number', value: '210' }); // said again: same cell
+    expect(value(1, 6)).toBe('210');
+  });
+
+  it('a notes column takes text', async () => {
+    await say({ kind: 'command', command: 'skip', rest: '' });
+    await flush(READ_MS);
+    await say({ kind: 'command', command: 'skip', rest: '' });
+    await flush(READ_MS);
+    await say({ kind: 'text', text: 'עלה צהוב' });
+    await flush(4000); // text waits for 3 s of silence
+    expect(value(1, 8)).toBe('עלה צהוב');
+    expect(misses.logged).toEqual([]);
+  });
+});
+
+describe('voice entry in a column of words', () => {
+  beforeAll(() => { stateColumn = ['תקין', 'פגום']; });
+  afterAll(() => { stateColumn = ['', '']; });
+
+  it('takes text', async () => {
+    await say({ kind: 'command', command: 'skip', rest: '' });
+    await flush(READ_MS);
+    await say({ kind: 'text', text: 'תקין' });
+    await flush(4000);
+    expect(value(1, 7)).toBe('תקין');
+    expect(misses.logged).toEqual([]);
+  });
+});
