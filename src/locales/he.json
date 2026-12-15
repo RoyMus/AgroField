@@ -111,7 +111,9 @@
     "ttsUnavailableDesc": "הקלט הקולי ממשיך לעבוד. כדי לשמוע את הערכים, בדוק את עוצמת השמע, ובאייפון שמצב שקט כבוי.",
     "readBackOn": "הקראת ערכים פועלת",
     "readBackOff": "הקראה כבויה",
-    "notUnderstood": "לא הבנתי, אמור שוב"
+    "notUnderstood": "לא הבנתי, אמור שוב",
+    "engine": "זיהוי דיבור",
+    "engineDevice": "הטלפון"
   },
   "fetch": {
     "errorTitle": "שגיאה",
