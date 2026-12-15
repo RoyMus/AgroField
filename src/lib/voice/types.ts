@@ -14,7 +14,7 @@ export interface VoiceRecordingConfig {
 
 export type VoiceResult =
   | { kind: 'command'; command: CommandName; rest: string }
-  | { kind: 'number'; value: string }
+  | { kind: 'number'; value: string; /** What the recognizer returned. */ heard?: string }
   | { kind: 'text'; text: string };
 
 export interface UseVoiceRecordingReturn {

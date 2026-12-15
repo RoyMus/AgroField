@@ -29,7 +29,7 @@ export const classifyTranscript = (
   // A clearly recognized number wins over a command found only in a
   // lower-ranked alternative (e.g. "שמונה" with "הבא" as alternative #4).
   const num = parseNumber(top, lang, config.numberWords, config.decimalWord);
-  if (num !== null) return { kind: 'number', value: num };
+  if (num !== null) return { kind: 'number', value: num, heard: top };
 
   // The recognizer sometimes mishears a short command ("ship" for "skip") but
   // returns it as a lower-ranked alternative. Only consider this for short
@@ -45,7 +45,7 @@ export const classifyTranscript = (
   if (topWords <= SHORT_UTTERANCE_WORDS + 1) {
     for (const alt of alts.slice(1)) {
       const altNum = parseNumber(alt, lang, config.numberWords, config.decimalWord);
-      if (altNum !== null) return { kind: 'number', value: altNum };
+      if (altNum !== null) return { kind: 'number', value: altNum, heard: alt };
     }
   }
 

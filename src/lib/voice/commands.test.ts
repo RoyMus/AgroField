@@ -46,7 +46,7 @@ describe('classifyTranscript', () => {
   const config = { speechLang: 'he-IL', numberWords: {}, decimalWord: 'נקודה', commands: he };
 
   it('number', () => {
-    expect(classifyTranscript(['עשרים ושלוש נקודה חמש'], config)).toEqual({ kind: 'number', value: '23.5' });
+    expect(classifyTranscript(['עשרים ושלוש נקודה חמש'], config)).toMatchObject({ kind: 'number', value: '23.5' });
   });
   it('command rescued from an alternative for a short utterance', () => {
     expect(classifyTranscript(['דלי', 'דלג'], config)).toMatchObject({ kind: 'command', command: 'skip' });
@@ -56,10 +56,10 @@ describe('classifyTranscript', () => {
       .toEqual({ kind: 'text', text: 'העלים בחלק הצפוני צהובים' });
   });
   it('a recognized number is not hijacked by a command in an alternative', () => {
-    expect(classifyTranscript(['שמונה', 'שמונה.', 'הבא'], config)).toEqual({ kind: 'number', value: '8' });
+    expect(classifyTranscript(['שמונה', 'שמונה.', 'הבא'], config)).toMatchObject({ kind: 'number', value: '8' });
   });
   it('number from an alternative for a short utterance', () => {
-    expect(classifyTranscript(['שבוע', 'שבע'], config)).toEqual({ kind: 'number', value: '7' });
+    expect(classifyTranscript(['שבוע', 'שבע'], config)).toMatchObject({ kind: 'number', value: '7' });
   });
   it('text', () => {
     expect(classifyTranscript(['עלה צהוב'], config)).toEqual({ kind: 'text', text: 'עלה צהוב' });
@@ -72,11 +72,11 @@ describe('joinSegments (iOS splits one utterance into several results)', () => {
 
   it('"אחת." + "שלוש" → 1.3', () => {
     expect(classifyTranscript(joinSegments([seg('אחת.'), seg(' שלוש')]), config))
-      .toEqual({ kind: 'number', value: '1.3' });
+      .toMatchObject({ kind: 'number', value: '1.3' });
   });
   it('"עשרים ושלוש" + "נקודה חמש" → 23.5', () => {
     expect(classifyTranscript(joinSegments([seg('עשרים ושלוש'), seg('נקודה חמש')]), config))
-      .toEqual({ kind: 'number', value: '23.5' });
+      .toMatchObject({ kind: 'number', value: '23.5' });
   });
   it('single segment keeps its alternatives', () => {
     expect(joinSegments([{ transcripts: ['שבוע', 'שבע'], isFinal: true }])).toEqual(['שבוע', 'שבע']);

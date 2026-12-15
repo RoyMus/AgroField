@@ -133,6 +133,12 @@ describe('voice entry in number columns', () => {
     expect(value(1, 6)).toBe('210');
   });
 
+  it('a number written by voice is logged with what was heard', async () => {
+    await say({ kind: 'number', value: '100', heard: 'מהיה' });
+    expect(value(1, 6)).toBe('100');
+    expect(misses.logged).toEqual([{ heard: 'מהיה', column: 'שתיל', wrote: '100', sheet: 'file' }]);
+  });
+
   it('a notes column takes text', async () => {
     await say({ kind: 'command', command: 'skip', rest: '' });
     await flush(READ_MS);
