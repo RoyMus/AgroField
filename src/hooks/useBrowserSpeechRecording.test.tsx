@@ -2,6 +2,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, Root } from 'react-dom/client';
+const traced = vi.hoisted(() => ({ events: [] as { event: string; [k: string]: unknown }[] }));
+vi.mock('@/lib/voice/missLog', () => ({
+  logVoiceEvent: (event: string, detail: object = {}) => { traced.events.push({ event, ...detail }); },
+}));
 import { useBrowserSpeechRecording as useVoiceRecording } from './useBrowserSpeechRecording';
 import type { VoiceRecordingConfig } from '@/lib/voice/types';
 
@@ -304,6 +308,22 @@ describe('useVoiceRecording', () => {
       await run(() => emit(rec(), [['five', true]]));
       await advance(1300);
       expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
+    });
+
+    it('logs what the engine does, for diagnostics', async () => {
+      traced.events = [];
+      afterResult = () => hook.setMuted!(true);
+      await run(() => { hook.startRecording(); });
+      await advance(700);
+      await run(() => emit(rec(), [['five', true]]));
+      await advance(1300);
+      await run(() => hook.setMuted!(false));
+      await advance(400);
+      expect(traced.events.map(e => e.event)).toEqual(
+        ['voice-on', 'session', 'onstart', 'heard', 'mute', 'kill', 'unmute', 'session', 'onstart'],
+      );
+      expect(traced.events.find(e => e.event === 'heard')).toMatchObject({ text: 'five' });
+      expect(traced.events.find(e => e.event === 'kill')).toMatchObject({ why: 'mute', confirmed: true });
     });
 
     it('stopping voice mode while muted does not start listening again', async () => {

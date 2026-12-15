@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { logVoiceEvent as trace } from '@/lib/voice/missLog';
 import { classifyTranscript, joinSegments, Segment } from '@/lib/voice/classify';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
@@ -114,9 +115,10 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     };
 
     /** Drops the current recognizer immediately. Not used in the normal flow. */
-    const kill = () => {
+    const kill = (why: string) => {
       clearPhrase();
       const rec = s.rec;
+      if (rec) trace('kill', { why, lived: Date.now() - s.startedAt, confirmed: s.confirmed });
       s.rec = null;
       setInterim('');
       setIsListening(false);
@@ -128,9 +130,10 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     /** Turns voice mode off and shows an error. */
     const fail = (code: string) => {
       console.error('Speech recognition stopped:', code);
+      trace('fail', { code });
       s.wanted = false;
       clearRestart();
-      kill();
+      kill('fail');
       setIsRecording(false);
       setError(code);
     };
@@ -165,6 +168,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     const deliver = (alternatives: string[]) => {
       if (!alternatives.length || !alternatives[0]?.trim()) return;
+      trace('heard', { text: alternatives[0].trim() });
       setLastHeard({ text: alternatives[0].trim(), at: Date.now() });
       const classified = classifyTranscript(alternatives, configRef.current);
       if (classified) resultCallbackRef.current?.(classified);
@@ -179,6 +183,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
       s.rec = null;
       setIsListening(false);
+      trace('end', { lived, confirmed: s.confirmed, segments: segments.length });
       deliverPending();
       if (!s.wanted) return;
 
@@ -206,6 +211,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.maxAlternatives = 5;
 
       s.rec = rec;
+      trace('session', { continuous: rec.continuous });
       s.startedAt = s.lastEventAt = Date.now();
       s.confirmed = false;
       s.segments = [];
@@ -216,6 +222,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.onstart = () => {
         if (!current()) return;
         s.confirmed = true;
+        trace('onstart', { after: Date.now() - s.startedAt });
         s.lastEventAt = Date.now();
         setIsListening(true);
       };
@@ -259,6 +266,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.onerror = (event) => {
         if (!current()) return;
         const code = event.error;
+        trace('error', { code, lived: Date.now() - s.startedAt });
         if (FATAL_ERRORS.includes(code) || (FATAL_UNTIL_WORKING.includes(code) && !s.everWorked)) return fail(code);
         if (!SILENT_ERRORS.includes(code)) {
           console.warn('Speech recognition error:', code);
@@ -272,6 +280,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       try {
         rec.start();
       } catch (e) {
+        trace('start-threw', { message: e instanceof Error ? e.message : String(e) });
         s.rec = null;
         scheduleRestart(1000);
       }
@@ -286,11 +295,11 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       }
       const now = Date.now();
       if (!s.confirmed && now - s.startedAt > START_TIMEOUT_MS) {
-        kill();
+        kill('never-started');
         startSession();
       } else if (!s.rec.continuous && now - s.lastEventAt > SILENCE_TIMEOUT_MS) {
         // (A continuous session is quiet whenever the user is; leave it.)
-        kill();
+        kill('silent');
         startSession();
       }
     };
@@ -302,7 +311,8 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         return;
       }
       clearRestart();
-      kill();
+      kill('restart-voice');
+      trace('voice-on');
       Object.assign(s, { wanted: true, everWorked: false, quickEnds: 0, emptySessions: 0, transientErrors: 0 });
       setIsRecording(true);
       // start() must run synchronously in the tap handler (iOS needs the user
@@ -317,7 +327,8 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       s.wanted = false;
       s.muted = false;
       clearRestart();
-      kill();
+      kill('voice-off');
+      trace('voice-off');
       setIsRecording(false);
     };
 
@@ -329,9 +340,10 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     const setMuted = (muted: boolean) => {
       if (muted === s.muted) return;
       s.muted = muted;
+      trace(muted ? 'mute' : 'unmute');
       if (muted) {
         clearRestart();
-        kill();
+        kill('mute');
       } else if (s.wanted) {
         scheduleRestart(RESUME_AFTER_SPEECH_MS);
       }
