@@ -13,14 +13,13 @@ export const SAMPLE_RATE = 16000;
 
 /**
  * Whisper treats the prompt as text said just before the clip: listing the
- * command words and a few numbers written as digits makes it spell commands
- * the way we match them and write numbers as digits.
+ * command words makes it spell commands the way we match them.
+ * No sample numbers: Whisper copied their shape into what it heard (230
+ * written as 2.230, a stray 0.5 after "7.5. 0.25." in the prompt).
  */
 export const buildPrompt = (commands: CommandWords): string => {
   const words = [commands.skip, commands.back, commands.delete, commands.save, commands.stop].flat();
-  // Numbers as separate sentences, not a comma list: with "12, 7.5, ..."
-  // Whisper wrote 1.235 as "12, 3, 5" (field log).
-  return `${words.join(', ')}. 7.5. 1.235. 0.25. 140.`;
+  return `${words.join(', ')}.`;
 };
 
 /** Phrases Whisper invents for silence or noise (learned from subtitles). */

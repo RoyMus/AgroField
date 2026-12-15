@@ -1,23 +1,31 @@
-import { useState } from 'react';
-import { useBrowserSpeechRecording } from './useBrowserSpeechRecording';
+import { useBrowserSpeechRecording, isBrowserSpeechSupported } from './useBrowserSpeechRecording';
 import { useWhisperRecording, isWhisperSupported } from './useWhisperRecording';
 import type { VoiceRecordingConfig, UseVoiceRecordingReturn } from '@/lib/voice/types';
+import { useEngineChoice, type VoiceEngine } from '@/lib/voice/engineChoice';
 
 export type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 export { classifyTranscript } from '@/lib/voice/classify';
 
-export type VoiceEngine = 'whisper' | 'browser';
+export type { VoiceEngine } from '@/lib/voice/engineChoice';
+
+/** Both engines work here, so the user can pick one. */
+export const canChooseEngine = () => isWhisperSupported() && isBrowserSpeechSupported();
 
 /**
- * Which speech-to-text engine to use: the app records the mic itself and
- * transcribes each utterance with Groq Whisper (edge function `transcribe`);
- * browsers that can't record that way fall back to their own Web Speech API.
+ * Which speech-to-text engine to use: the one the user picked (Groq Whisper
+ * through the edge function `transcribe`, or the browser's own recognizer,
+ * Apple's on iPhone), or the one this browser has.
  */
-export const getVoiceEngine = (): VoiceEngine => (isWhisperSupported() ? 'whisper' : 'browser');
+const resolveEngine = (choice: VoiceEngine): VoiceEngine => {
+  if (!isWhisperSupported()) return 'browser';
+  if (choice === 'browser' && isBrowserSpeechSupported()) return 'browser';
+  return 'whisper';
+};
 
 export const useVoiceRecording = (config: VoiceRecordingConfig): UseVoiceRecordingReturn => {
-  // Chosen once per mount; both engines stay idle unless started.
-  const [engine] = useState(getVoiceEngine);
+  // Both engines stay idle unless started; the picker is only shown while
+  // neither is recording, so switching never leaves one running.
+  const engine = resolveEngine(useEngineChoice());
   const browser = useBrowserSpeechRecording(config);
   const whisper = useWhisperRecording(config);
   return engine === 'whisper' ? whisper : browser;

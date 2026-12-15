@@ -6,6 +6,7 @@ import { speak, stopSpeaking, unlockSpeech } from "@/lib/voice/speak";
 import { isReadBackEnabled } from "@/lib/voice/readBack";
 import { isNumberColumn } from "@/lib/voice/numberColumn";
 import { logMiss } from "@/lib/voice/missLog";
+import { fetchColumnDecimals, patternForDecimals } from "@/lib/sheets/decimals";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { getData } from "@/hooks/getData";
 import ProgressStats from "./ProgressStats";
@@ -449,38 +450,6 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     handleSaveProgress();
   }, [sheetData?.sheetName]);
 
-  const calcAverages = () =>
-  {
-    for (let i = minColIndex; i <= maxColIndex; i++)
-    {
-      let sum = 0;
-      let temp = 0;
-      let counter = 0;
-      for (let j = headersRowIndex; j <= dataRows.length - 3 ; j++)
-      {
-        temp = parseFloat(getValue(sheetData.values[j][i]));
-        if (!Number.isNaN(temp))
-        {
-          counter++;
-          sum += temp;
-        }
-      }
-      if (counter == 0)
-      {
-        continue;
-      }
-      sum /= counter;
-      sheetData.values[dataRows.length - 1][i] = setValue(sheetData.values[dataRows.length - 1][i], `${sum.toFixed(2)}`);
-      const wantedResult = getValue(sheetData.values[dataRows.length - 2][i])?.split('-');
-      let isBetween = false;
-      if(wantedResult && wantedResult.length > 1)
-        isBetween = sum > parseFloat(wantedResult[0]) && sum < parseFloat(wantedResult[1]);
-      else if (wantedResult && wantedResult.length === 1)
-        isBetween = sum < parseFloat(wantedResult[0]);
-      sheetData.values[dataRows.length - 1][i] = setFormat(sheetData.values[dataRows.length - 1][i], { ...sheetData.values[dataRows.length - 1][i].formatting, backgroundColor: isBetween ? '#00ff15ff' : '#ff0000ff' });
-    }
-  };
-
   const DRAFT_SILENCE_MS = 3000;
 
   const clearDraftTimer = () => {
@@ -624,6 +593,9 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
 
     if (result.kind === 'number' && !isDraftRef.current) {
       // A plain number is saved right away
+      if (result.heard !== undefined) {
+        logMiss({ heard: result.heard, column: getValue(headers[positionRef.current.col]), wrote: result.value }, copiedFileId);
+      }
       commitVoiceValue(result.value);
       return;
     }
@@ -633,7 +605,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     if (result.kind === 'text' && !isDraftRef.current) {
       const { col } = positionRef.current;
       const header = getValue(headers[col]);
-      const values = dataRows.slice(headersRowIndex).map(row => getValue(row[col]));
+      const values = dataRows.slice(headersRowIndex, dataRows.length - 2).map(row => getValue(row[col]));
       if (isNumberColumn(header, values)) {
         logMiss({ heard: result.text, column: header }, copiedFileId);
         toast({ title: t('voice.notUnderstood'), description: result.text });
@@ -659,6 +631,45 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     setCurrentColumnIndex(minColIndex);
   };
 
+  // Decimal places per column, as set in the sheet (missing: not read yet,
+  // null: none set).
+  const [columnDecimals, setColumnDecimals] = useState<Record<number, number | null>>({});
+  const lastDataRow = dataRows.length - 3;
+
+  useEffect(() => {
+    const col = currentColumnIndex;
+    if (!copiedFileId || col === undefined || col in columnDecimals) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getAccessTokenRef.current();
+        if (!token) return;
+        const decimals = await fetchColumnDecimals(token, copiedFileId, sheetData.sheetName, col, headersRowIndex, lastDataRow);
+        if (!cancelled) setColumnDecimals(prev => (col in prev ? prev : { ...prev, [col]: decimals }));
+      } catch (e) {
+        console.warn('Could not read the column format:', e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentColumnIndex, copiedFileId, sheetData.sheetName]);
+
+  /** Shows the current column with this many decimals (in the sheet). */
+  const setCurrentColumnDecimals = (decimals: number) => {
+    const col = currentColumnIndex;
+    const pattern = patternForDecimals(decimals);
+    for (let row = headersRowIndex; row <= lastDataRow; row++) {
+      const cell = sheetData.values[row]?.[col];
+      if (!cell) continue;
+      sheetData.values[row][col] = setFormat(cell, { ...cell.formatting, type: 'number', pattern });
+    }
+    setColumnDecimals(prev => ({ ...prev, [col]: decimals }));
+    handleSaveProgress();
+    toast({
+      title: t('editor.decimalsSet', { count: decimals }),
+      description: getValue(headers[col]),
+    });
+  };
+
   const saveModifications = useCallback(() => {
     toast({
       title: t('editor.progressSaved'),
@@ -667,7 +678,6 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   }, [toast, t]);
 
   const handleOpenSheet = async () => {
-    calcAverages();
     handleSaveProgress();
     if (copiedFileId) {
       window.location.href = `https://docs.google.com/spreadsheets/d/${copiedFileId}/edit`;
@@ -772,7 +782,6 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     const { row: nextRow, col: nextCol } = next;
 
     if (currentRowIndex !== nextRow) {
-      calcAverages();
       setRowChangeCounter(rowChangeCounter + 1);
     }
     setCurrentRowIndex(nextRow);
@@ -867,6 +876,8 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
         onRecordValue={() => recordCurrentValue(currentValue)}
         isFirstCell={isFirstCell}
         isLastCell={isLastCell}
+        decimals={columnDecimals[currentColumnIndex]}
+        onDecimalsChange={setCurrentColumnDecimals}
       />
     </div>
   );

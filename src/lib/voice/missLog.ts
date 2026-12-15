@@ -1,16 +1,19 @@
 /**
- * Logs what voice input heard but could not use as a number, so misheard
- * numbers can be studied and fixed. Only the transcript text and where it
+ * Logs what voice input heard but could not use as a number, and what it
+ * heard for each number it wrote, so misheard numbers can be studied and fixed. Only the transcript text and where it
  * was said are sent (never audio), to the voice_logs table, which the app
  * can write to but not read back. Entries are sent in small batches.
  */
 import { supabase } from '@/integrations/supabase/client';
+import { getEngineChoice } from './engineChoice';
 
 export interface Miss {
   /** What the speech server returned. */
   heard: string;
   /** The column's header. */
   column: string;
+  /** The number written to the cell; absent when nothing was written. */
+  wrote?: string;
 }
 
 declare const __BUILD__: string;
@@ -31,7 +34,7 @@ const deviceId = () => {
   }
 };
 
-const queue: (Miss & { at: string })[] = [];
+const queue: (Miss & { engine: string; at: string })[] = [];
 let pageId = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -40,6 +43,7 @@ const send = () => {
   timer = null;
   if (queue.length === 0) return;
   const entries = queue.splice(0, 200);
+  if (queue.length) timer = setTimeout(send, SEND_AFTER_MS); // the rest next
   void supabase.from('voice_logs' as never).insert({
     device_id: deviceId(),
     page_id: pageId || null,
@@ -55,7 +59,7 @@ const send = () => {
 /** Records a miss; sent a few seconds later, or when the page is hidden. */
 export const logMiss = (miss: Miss, sheetId?: string) => {
   if (sheetId) pageId = sheetId;
-  queue.push({ ...miss, at: new Date().toISOString() });
+  queue.push({ ...miss, engine: getEngineChoice(), at: new Date().toISOString() });
   if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
 };
 

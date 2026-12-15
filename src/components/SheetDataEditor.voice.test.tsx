@@ -60,6 +60,9 @@ const makeSheet = () => ({
     ['שורה', 'b', 'c', 'd', 'e', '', 'שתיל', 'מצב', 'הערות', '', 'z'],
     ['1', '', '', '', '', '', '', stateColumn[0], '', '', ''],
     ['2', '', '', '', '', '', '', stateColumn[1], '', '', ''],
+    ['3', '', '', '', '', '', '', '', '', '', ''],
+    ['יעד', '', '', '', '', '', '5-10', '', '', '', ''],
+    ['ממוצע', '', '', '', '', '', '', '', '', '', ''],
     ['', '', '', '', '', '', '', '', '', '', ''],
   ].map(r => r.map(cell)),
 });
@@ -74,8 +77,17 @@ const value = (row: number, col: number) => {
   return c.modified ?? c.original;
 };
 
+/** Number formats the sheet has per row of column 6 ("שתיל"), for the Sheets API stub. */
+let sheetPatterns: (string | undefined)[] = [];
+const fetchMock = vi.fn(async (_url: string) => ({
+  ok: true,
+  json: async () => ({ sheets: [{ data: [{ rowData: sheetPatterns.map(p => ({ values: [p ? { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: p } } } : {}] })) }] }] }),
+}));
+
 beforeEach(async () => {
   vi.useFakeTimers();
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockClear();
   localStorage.setItem('agrofield_language', 'he');
   tts.spoken = [];
   voice.busy = false;
@@ -98,7 +110,7 @@ beforeEach(async () => {
   await flush(2000); // the first column's announcement
   tts.spoken = [];
 });
-afterEach(() => { act(() => root.unmount()); vi.useRealTimers(); });
+afterEach(() => { act(() => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); sheetPatterns = []; });
 
 describe('voice entry in number columns', () => {
   afterEach(() => { stateColumn = ['', '']; });
@@ -119,6 +131,12 @@ describe('voice entry in number columns', () => {
     await flush(READ_MS);
     await say({ kind: 'number', value: '210' }); // said again: same cell
     expect(value(1, 6)).toBe('210');
+  });
+
+  it('a number written by voice is logged with what was heard', async () => {
+    await say({ kind: 'number', value: '100', heard: 'מהיה' });
+    expect(value(1, 6)).toBe('100');
+    expect(misses.logged).toEqual([{ heard: 'מהיה', column: 'שתיל', wrote: '100', sheet: 'file' }]);
   });
 
   it('a notes column takes text', async () => {
@@ -146,3 +164,54 @@ describe('voice entry in a column of words', () => {
     expect(misses.logged).toEqual([]);
   });
 });
+
+describe('averages', () => {
+  it('finishing a row writes no average', async () => {
+    for (const v of ['1', '2', '3']) await say({ kind: 'number', value: v }); // row 1: שתיל, מצב, הערות
+    await flush(5000);
+    expect(value(2, 6)).toBe('');           // now on row 2
+    expect(value(5, 6)).toBe('');           // the average row is left alone
+    expect((sheet.values[5][6] as { formatting: object }).formatting).toEqual({});
+  });
+});
+
+describe('decimal places per column', () => {
+  const choices = () => [...document.querySelectorAll('[role="group"] button')] as HTMLButtonElement[];
+  const pressed = () => choices().filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent);
+
+  it('shows what the sheet has for the column', async () => {
+    sheetPatterns = [undefined, '0.0'];
+    act(() => root.unmount());
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    root = createRoot(div);
+    await act(async () => {
+      root.render(createElement(LanguageProvider, null, createElement(SheetDataEditor, {
+        sheetData: sheet as never,
+        onSaveProgress: () => {}, onSaveToNewSheet: () => {}, onFetchSheetData: () => {},
+        handleSaveProgress: () => { saves++; },
+        copiedFileId: 'file',
+      })));
+    });
+    await flush(100);
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain(encodeURIComponent("'גיליון'!G2:G4"));
+    expect(pressed()).toEqual(['1']);
+  });
+
+  it('choosing one formats every data cell of the column, and only those', async () => {
+    const before = saves;
+    const two = choices().find(b => b.textContent === '2')!;
+    await act(async () => { two.click(); });
+    const fmt = (r: number, c: number) => (sheet.values[r][c] as { formatting: { type?: string; pattern?: string }; saved: boolean });
+    for (const r of [1, 2, 3]) {
+      expect(fmt(r, 6).formatting).toMatchObject({ type: 'number', pattern: '0.00' });
+      expect(fmt(r, 6).saved).toBe(false);
+    }
+    expect(fmt(4, 6).formatting).toEqual({}); // target row
+    expect(fmt(5, 6).formatting).toEqual({}); // average row
+    expect(fmt(1, 7).formatting).toEqual({}); // other column
+    expect(saves).toBe(before + 1);
+    expect(pressed()).toEqual(['2']);
+  });
+});
+

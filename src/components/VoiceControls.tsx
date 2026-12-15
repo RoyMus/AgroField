@@ -4,6 +4,8 @@ import { Mic, Square, Volume2, VolumeX } from "lucide-react";
 import { useReadBack, setReadBackEnabled } from "@/lib/voice/readBack";
 import { useState, useEffect } from "react";
 import { useTranslation } from 'react-i18next';
+import { useEngineChoice, setEngineChoice, type VoiceEngine } from "@/lib/voice/engineChoice";
+import { canChooseEngine } from "@/hooks/useVoiceRecording";
 
 interface VoiceControlsProps {
   isRecording: boolean;
@@ -27,6 +29,11 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
   const [currentExample, setCurrentExample] = useState(phrases[0]);
   const [showLastHeard, setShowLastHeard] = useState(false);
   const readBack = useReadBack();
+  const engine = useEngineChoice();
+  const engines: { id: VoiceEngine; label: string }[] = [
+    { id: 'whisper', label: 'Whisper' },
+    { id: 'browser', label: t('voice.engineBrowser') },
+  ];
 
   // Briefly show what was heard so misrecognitions are visible
   useEffect(() => {
@@ -70,6 +77,26 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
             <Mic className="w-8 h-8 text-white" />
           )}
         </Button>
+
+        {!isRecording && canChooseEngine() && (
+          <div className="flex items-center gap-2 text-xs text-gray-600">
+            <span>{t('voice.engine')}</span>
+            <div role="radiogroup" aria-label={t('voice.engine')} className="flex rounded-full border border-gray-300 overflow-hidden">
+              {engines.map(e => (
+                <button
+                  key={e.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={engine === e.id}
+                  onClick={() => setEngineChoice(e.id)}
+                  className={`px-3 py-1 ${engine === e.id ? 'bg-blue-500 text-white' : 'bg-white text-gray-600'}`}
+                >
+                  {e.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {canReadBack && (
           <button

@@ -81,6 +81,9 @@ describe('buildPrompt', () => {
     const prompt = buildPrompt(heConfig.commands);
     for (const w of ['דלג', 'הבא', 'חזור', 'מחק', 'שמור', 'עצור']) expect(prompt).toContain(w);
   });
+  it('has no numbers, which Whisper copies into what it hears', () => {
+    expect(buildPrompt(heConfig.commands)).not.toMatch(/\d/);
+  });
 });
 
 describe('encodeWav', () => {

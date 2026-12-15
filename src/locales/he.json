@@ -54,7 +54,9 @@
     "valueRecordedDesc": "נרשם ערך עבור {{header}}",
     "recordingStarted": "ההקלטה התחילה",
     "recordingStartedDesc": "דבר עכשיו... לחץ עצור כדי לסיים.",
-    "rowCompleted": "✓ שורה {{row}} הושלמה – עוברים לשורה {{next}}"
+    "rowCompleted": "✓ שורה {{row}} הושלמה – עוברים לשורה {{next}}",
+    "decimals": "ספרות אחרי הנקודה",
+    "decimalsSet": "{{count}} ספרות אחרי הנקודה בעמודה"
   },
   "table": {
     "addRow": "הוסף שורה",
@@ -109,7 +111,9 @@
     "ttsUnavailableDesc": "הקלט הקולי ממשיך לעבוד. כדי לשמוע את הערכים, בדוק את עוצמת השמע, ובאייפון שמצב שקט כבוי.",
     "readBackOn": "הקראת ערכים פועלת",
     "readBackOff": "הקראה כבויה",
-    "notUnderstood": "לא הבנתי, אמור שוב"
+    "notUnderstood": "לא הבנתי, אמור שוב",
+    "engine": "זיהוי דיבור",
+    "engineBrowser": "דפדפן"
   },
   "fetch": {
     "errorTitle": "שגיאה",

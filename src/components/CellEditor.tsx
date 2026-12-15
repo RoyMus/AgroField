@@ -8,6 +8,7 @@ import { useEffect, useState} from "react";
 import { ModifiedCell,isModified,getValue } from "@/types/cellTypes";
 import { useTranslation } from 'react-i18next';
 import { useLang } from '@/contexts/LanguageContext';
+import { DECIMAL_CHOICES } from '@/lib/sheets/decimals';
 
 interface CellEditorProps {
   currentRowIndex: number;
@@ -37,6 +38,9 @@ interface CellEditorProps {
   onRecordValue: () => Promise<void>;
   isFirstCell: boolean;
   isLastCell: boolean;
+  /** Decimal places the current column shows (null: not set, undefined: unknown). */
+  decimals?: number | null;
+  onDecimalsChange?: (decimals: number) => void;
 }
 
 const CellEditor = ({
@@ -67,6 +71,8 @@ const CellEditor = ({
   onRecordValue,
   isFirstCell,
   isLastCell,
+  decimals,
+  onDecimalsChange,
 }: CellEditorProps) => {
   try
   {
@@ -227,6 +233,28 @@ const CellEditor = ({
                 <span className="ml-2 text-sm text-green-600"> {t('editor.edited')}</span>
               }
             </h3>
+
+            {/* Decimal places shown in this column (stored in the sheet) */}
+            {onDecimalsChange && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm text-muted-foreground">{t('editor.decimals')}</span>
+                <div className="flex gap-1" role="group" aria-label={t('editor.decimals')}>
+                  {DECIMAL_CHOICES.map(n => (
+                    <Button
+                      key={n}
+                      type="button"
+                      size="sm"
+                      variant={decimals === n ? 'default' : 'outline'}
+                      aria-pressed={decimals === n}
+                      className="h-8 w-9 px-0"
+                      onClick={() => onDecimalsChange(n)}
+                    >
+                      {n}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Dropdown Controls */}
             <div className="grid grid-cols-1 gap-3">
