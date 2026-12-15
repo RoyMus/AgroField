@@ -54,7 +54,9 @@
     "valueRecordedDesc": "Recorded value for {{header}}",
     "recordingStarted": "Recording Started",
     "recordingStartedDesc": "Speak now... Click Stop to finish.",
-    "rowCompleted": "✓ Row {{row}} done – moving to row {{next}}"
+    "rowCompleted": "✓ Row {{row}} done – moving to row {{next}}",
+    "decimals": "Decimal places",
+    "decimalsSet": "{{count}} decimal places in this column"
   },
   "table": {
     "addRow": "Add Row",

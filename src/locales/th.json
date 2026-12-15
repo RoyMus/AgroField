@@ -54,7 +54,9 @@
     "valueRecordedDesc": "บันทึกค่าสำหรับ {{header}}",
     "recordingStarted": "เริ่มบันทึกเสียงแล้ว",
     "recordingStartedDesc": "พูดได้เลย... คลิกหยุดเพื่อสิ้นสุด",
-    "rowCompleted": "✓ แถว {{row}} เสร็จแล้ว – ไปที่แถว {{next}}"
+    "rowCompleted": "✓ แถว {{row}} เสร็จแล้ว – ไปที่แถว {{next}}",
+    "decimals": "ตำแหน่งทศนิยม",
+    "decimalsSet": "ทศนิยม {{count}} ตำแหน่งในคอลัมน์นี้"
   },
   "table": {
     "addRow": "เพิ่มแถว",
