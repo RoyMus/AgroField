@@ -479,22 +479,29 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     const id = ++readAloudIdRef.current;
     const tracing = getVoiceEngine() === 'browser';
     if (tracing) logVoiceEvent('speak', { text });
-    setMuted(true);
-    speak(text, {
-      lang: speechLang,
-      langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
-      onDone: (result) => {
-        if (tracing) logVoiceEvent('spoke', { result });
-        // A replaced read-back leaves the mic to the one that replaced it.
-        if (result === 'replaced' && id !== readAloudIdRef.current) return;
-        setMuted(false);
-        if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
-        if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
-          ttsWarnedRef.current = true;
-          toast({ title: t('voice.ttsUnavailable'), description: t('voice.ttsUnavailableDesc') });
-        }
-      },
-    });
+    const ready = setMuted(true);
+    const startedAt = Date.now();
+    const go = () => {
+      // Replaced by a newer read-back, or voice mode ended, while waiting.
+      if (id !== readAloudIdRef.current || !isRecordingRef.current) return;
+      if (tracing) logVoiceEvent('speak-now', { waited: Date.now() - startedAt });
+      speak(text, {
+        lang: speechLang,
+        langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
+        onDone: (result) => {
+          if (tracing) logVoiceEvent('spoke', { result, ms: Date.now() - startedAt });
+          // A replaced read-back leaves the mic to the one that replaced it.
+          if (result === 'replaced' && id !== readAloudIdRef.current) return;
+          setMuted(false);
+          if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
+          if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
+            ttsWarnedRef.current = true;
+            toast({ title: t('voice.ttsUnavailable'), description: t('voice.ttsUnavailableDesc') });
+          }
+        },
+      });
+    };
+    if (ready instanceof Promise) void ready.then(go); else go();
   };
 
   // Set when a read-back already announced the next cell ("7.5, חנקה"), so

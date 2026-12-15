@@ -316,14 +316,39 @@ describe('useVoiceRecording', () => {
       await run(() => { hook.startRecording(); });
       await advance(700);
       await run(() => emit(rec(), [['five', true]]));
-      await advance(1300);
+      await advance(2300);                       // delivered, then the mic released
       await run(() => hook.setMuted!(false));
       await advance(400);
       expect(traced.events.map(e => e.event)).toEqual(
-        ['voice-on', 'session', 'onstart', 'heard', 'mute', 'kill', 'unmute', 'session', 'onstart'],
+        ['voice-on', 'session', 'onstart', 'heard', 'mute', 'kill', 'released', 'unmute', 'session', 'onstart'],
       );
       expect(traced.events.find(e => e.event === 'heard')).toMatchObject({ text: 'five' });
       expect(traced.events.find(e => e.event === 'kill')).toMatchObject({ why: 'mute', confirmed: true });
+    });
+
+    it('muting resolves only once the session let go of the mic', async () => {
+      await run(() => { hook.startRecording(); });
+      await advance(700);
+      const r = rec();
+      // This engine ends the session when aborted (iOS does).
+      r.abort = () => { r.running = false; setTimeout(() => r.onend?.(), 300); };
+      let ready = false;
+      await run(() => { void (hook.setMuted!(true) as Promise<void>).then(() => { ready = true; }); });
+      await advance(200);
+      expect(ready).toBe(false);                 // still ending
+      await advance(300);                        // ended + a moment more
+      expect(ready).toBe(true);
+    });
+
+    it('muting gives up waiting if the session never reports its end', async () => {
+      await run(() => { hook.startRecording(); });
+      await advance(700);
+      let ready = false;
+      await run(() => { void (hook.setMuted!(true) as Promise<void>).then(() => { ready = true; }); });
+      await advance(800);
+      expect(ready).toBe(false);
+      await advance(200);
+      expect(ready).toBe(true);
     });
 
     it('stopping voice mode while muted does not start listening again', async () => {

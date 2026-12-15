@@ -66,6 +66,10 @@ const hasContent = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
 /** After a read-back, a short pause before listening again, so iOS can hand the audio back to the mic. */
 const RESUME_AFTER_SPEECH_MS = 300;
+/** Longest wait for a stopped session to end before speaking anyway. */
+const RELEASE_TIMEOUT_MS = 800;
+/** After the session ended, a moment more before the app speaks. */
+const SPEAK_AFTER_RELEASE_MS = 150;
 
 const getRecognitionCtor = () =>
   typeof window === 'undefined' ? undefined : window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -89,6 +93,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
   const s = useRef({
     wanted: false,      // voice mode is on (user intent)
     muted: false,       // a value is being read aloud: no session meanwhile
+    released: null as Promise<void> | null, // resolves once a muted session let go of the mic
     rec: null as SpeechRecognition | null, // the current session's recognizer
     startedAt: 0,
     lastEventAt: 0,
@@ -115,7 +120,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     };
 
     /** Drops the current recognizer immediately. Not used in the normal flow. */
-    const kill = (why: string) => {
+    const kill = (why: string, waitFor?: SpeechRecognition) => {
       clearPhrase();
       const rec = s.rec;
       if (rec) trace('kill', { why, lived: Date.now() - s.startedAt, confirmed: s.confirmed });
@@ -123,7 +128,9 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       setInterim('');
       setIsListening(false);
       if (!rec) return;
-      rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
+      rec.onstart = rec.onresult = null;
+      // Keep the end/error handlers of a session the caller waits on.
+      if (rec !== waitFor) rec.onerror = rec.onend = null;
       try { rec.abort(); } catch { /* already stopped */ }
     };
 
@@ -337,16 +344,37 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
      * session is ended before the app speaks (what it heard was already
      * delivered) and a fresh one starts once it is done.
      */
-    const setMuted = (muted: boolean) => {
-      if (muted === s.muted) return;
+    const setMuted = (muted: boolean): void | Promise<void> => {
+      if (muted === s.muted) return s.released ?? undefined;
       s.muted = muted;
       trace(muted ? 'mute' : 'unmute');
-      if (muted) {
-        clearRestart();
-        kill('mute');
-      } else if (s.wanted) {
-        scheduleRestart(RESUME_AFTER_SPEECH_MS);
+      if (!muted) {
+        if (s.wanted) scheduleRestart(RESUME_AFTER_SPEECH_MS);
+        return;
       }
+      clearRestart();
+      const rec = s.rec;
+      if (!rec) return;
+      // Speaking before iOS has let go of the mic cut the speech short and
+      // left every later session deaf (field log): wait for the session to
+      // end, then a little more.
+      const since = Date.now();
+      const released = new Promise<void>(resolve => {
+        let done = false;
+        const finish = (how: string) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          trace('released', { how, after: Date.now() - since });
+          setTimeout(() => { if (s.released === released) s.released = null; resolve(); }, SPEAK_AFTER_RELEASE_MS);
+        };
+        const timer = setTimeout(() => finish('timeout'), RELEASE_TIMEOUT_MS);
+        rec.onend = () => finish('onend');
+        rec.onerror = () => finish('onerror');
+      });
+      s.released = released;
+      kill('mute', rec);
+      return released;
     };
 
     return { start, stop, watchdog, setMuted };
