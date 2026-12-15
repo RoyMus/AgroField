@@ -44,7 +44,7 @@ vi.mock('@/lib/voice/speak', () => ({
 }));
 vi.mock('@/hooks/useGoogleDrive', () => ({ useGoogleDrive: () => ({ getAccessToken: async () => 'token' }) }));
 const misses = vi.hoisted(() => ({ logged: [] as unknown[] }));
-vi.mock('@/lib/voice/missLog', () => ({ logMiss: (m: unknown, sheet?: string) => { misses.logged.push({ ...(m as object), sheet }); } }));
+vi.mock('@/lib/voice/missLog', () => ({ logVoiceEvent: () => {}, logMiss: (m: unknown, sheet?: string) => { misses.logged.push({ ...(m as object), sheet }); } }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { functions: { invoke: async () => ({ data: null, error: null }) } } }));
 
 import '@/i18n';

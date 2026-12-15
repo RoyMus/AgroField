@@ -34,7 +34,7 @@ const deviceId = () => {
   }
 };
 
-const queue: (Miss & { engine: string; at: string })[] = [];
+const queue: Record<string, unknown>[] = [];
 let pageId = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -43,6 +43,7 @@ const send = () => {
   timer = null;
   if (queue.length === 0) return;
   const entries = queue.splice(0, 200);
+  if (queue.length) timer = setTimeout(send, SEND_AFTER_MS);
   void supabase.from('voice_logs' as never).insert({
     device_id: deviceId(),
     page_id: pageId || null,
@@ -62,8 +63,21 @@ export const logMiss = (miss: Miss, sheetId?: string) => {
   if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
 };
 
+/**
+ * Diagnostics (preview only, to be removed before main): what the phone's own
+ * speech engine does moment to moment (sessions, errors, read-backs), to find
+ * where it stops hearing. Sent with the misses.
+ */
+export const logVoiceEvent = (event: string, detail: Record<string, unknown> = {}) => {
+  queue.push({ event, ...detail, engine: getEngineChoice(), at: new Date().toISOString() });
+  if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
+};
+
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') send();
+    if (document.visibilityState === 'hidden') {
+      if (getEngineChoice() === 'browser') logVoiceEvent('page-hidden');
+      send();
+    }
   });
 }

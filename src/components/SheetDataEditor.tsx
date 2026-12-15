@@ -5,7 +5,7 @@ import { parseNumber } from "@/lib/voice/hebrewNumbers";
 import { speak, stopSpeaking, unlockSpeech } from "@/lib/voice/speak";
 import { isReadBackEnabled } from "@/lib/voice/readBack";
 import { isNumberColumn } from "@/lib/voice/numberColumn";
-import { logMiss } from "@/lib/voice/missLog";
+import { logMiss, logVoiceEvent } from "@/lib/voice/missLog";
 import { fetchColumnDecimals, patternForDecimals } from "@/lib/sheets/decimals";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { getData } from "@/hooks/getData";
@@ -477,11 +477,14 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const readAloud = (text: string) => {
     if (!isRecordingRef.current || !setMuted || !isReadBackEnabled()) return;
     const id = ++readAloudIdRef.current;
+    const tracing = getVoiceEngine() === 'browser';
+    if (tracing) logVoiceEvent('speak', { text });
     setMuted(true);
     speak(text, {
       lang: speechLang,
       langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
       onDone: (result) => {
+        if (tracing) logVoiceEvent('spoke', { result });
         // A replaced read-back leaves the mic to the one that replaced it.
         if (result === 'replaced' && id !== readAloudIdRef.current) return;
         setMuted(false);
@@ -729,6 +732,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
         const restartListening = getVoiceEngine() === 'browser';
         unlockSpeech(() => {
           if (!restartListening) return;
+          logVoiceEvent('unlocked');
           setMuted(true);
           setMuted(false);
         });
