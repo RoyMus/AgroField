@@ -593,6 +593,9 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
 
     if (result.kind === 'number' && !isDraftRef.current) {
       // A plain number is saved right away
+      if (result.heard !== undefined) {
+        logMiss({ heard: result.heard, column: getValue(headers[positionRef.current.col]), wrote: result.value }, copiedFileId);
+      }
       commitVoiceValue(result.value);
       return;
     }

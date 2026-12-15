@@ -151,7 +151,7 @@ describe('useWhisperRecording', () => {
     await flush();
     expect(hook.isProcessing).toBe(true);
     await flush(300);
-    expect(results).toEqual([{ kind: 'number', value: '8' }]);
+    expect(results).toMatchObject([{ kind: 'number', value: '8' }]);
     expect(hook.isProcessing).toBe(false);
     expect(hook.lastHeard?.text).toBe('שמונה');
   });
@@ -161,7 +161,7 @@ describe('useWhisperRecording', () => {
     server.replies.push(ok('12', 500), ok('הבא', 50));
     act(() => { vadState.instances[0].speak(); vadState.instances[0].speak(); });
     await flush(600);
-    expect(results).toEqual([{ kind: 'number', value: '12' }, { kind: 'command', command: 'skip', rest: '' }]);
+    expect(results).toMatchObject([{ kind: 'number', value: '12' }, { kind: 'command', command: 'skip', rest: '' }]);
   });
 
   it('a misheard, unsure "skip" still moves on', async () => {
@@ -251,7 +251,7 @@ describe('useWhisperRecording', () => {
     act(() => vadState.instances[0].speak());
     await flush(10);
     expect(hook.error).toBeNull();
-    expect(results).toEqual([{ kind: 'number', value: '5' }]);
+    expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
   });
 
   it('turns off and asks to sign in again when the server rejects the sign-in', async () => {
@@ -276,7 +276,7 @@ describe('useWhisperRecording', () => {
     server.replies[1] = ok('3');
     act(() => vadState.instances[0].speak());
     await flush(10);
-    expect(results).toEqual([{ kind: 'number', value: '3' }]);
+    expect(results).toMatchObject([{ kind: 'number', value: '3' }]);
   });
 
   it('closes the mic while the app speaks and listens on a fresh one after', async () => {

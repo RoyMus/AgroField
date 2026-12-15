@@ -108,7 +108,7 @@ describe('useVoiceRecording', () => {
     await advance(20);
     expect(hook.isListening).toBe(true);
     for (let i = 0; i < 3; i++) await speakValue();
-    expect(results).toEqual([
+    expect(results).toMatchObject([
       { kind: 'number', value: '5' }, { kind: 'number', value: '5' }, { kind: 'number', value: '5' },
     ]);
     expect(hook.isRecording).toBe(true);
@@ -144,7 +144,7 @@ describe('useVoiceRecording', () => {
     await advance(700);
     await run(() => { rec().sayInterim('five'); rec().stop(); });
     await advance(50);
-    expect(results).toEqual([{ kind: 'number', value: '5' }]);
+    expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
   });
 
   it('keeps going when sessions end instantly after it already worked (Android)', async () => {
@@ -272,11 +272,11 @@ describe('useVoiceRecording', () => {
       expect(r.continuous).toBe(true);
       await run(() => emit(r, [['five', false]]));
       await advance(1300);
-      expect(results).toEqual([{ kind: 'number', value: '5' }]);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
       // iOS keeps growing the same transcript; only the new words count.
       await run(() => emit(r, [['five hello there', false]]));
       await advance(1300);
-      expect(results).toEqual([{ kind: 'number', value: '5' }, { kind: 'text', text: 'hello there' }]);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }, { kind: 'text', text: 'hello there' }]);
       expect(rec()).toBe(r);
       expect(r.running).toBe(true);
       expect(FakeRecognition.instances).toHaveLength(1);
@@ -288,10 +288,10 @@ describe('useVoiceRecording', () => {
       const r = rec();
       await run(() => emit(r, [['five', true]]));
       await advance(700);
-      expect(results).toEqual([{ kind: 'number', value: '5' }]);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
       await run(() => emit(r, [['five', true], ['hello', true]]));
       await advance(700);
-      expect(results).toEqual([{ kind: 'number', value: '5' }, { kind: 'text', text: 'hello' }]);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }, { kind: 'text', text: 'hello' }]);
     });
 
     it('does not take a punctuation-only placeholder as a phrase (iOS shows "." first)', async () => {
@@ -303,7 +303,7 @@ describe('useVoiceRecording', () => {
       expect(results).toHaveLength(0);
       await run(() => emit(r, [['five', true]]));
       await advance(700);
-      expect(results).toEqual([{ kind: 'number', value: '5' }]);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
     });
 
     it('waits while the phrase is still changing', async () => {
@@ -334,7 +334,7 @@ describe('useVoiceRecording', () => {
       const r = rec();
       await run(() => { emit(r, [['five', false]]); r.stop(); });
       await advance(400);
-      expect(results).toEqual([{ kind: 'number', value: '5' }]);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
       expect(rec()).not.toBe(r);
       expect(rec().running).toBe(true);
     });
