@@ -65,7 +65,7 @@ add(['מינוס'], { kind: 'minus' });
 
 // Number words as Whisper sometimes mishears them: real words that sound
 // like the number. In a data-entry field the number is the likelier meaning.
-add(['מה', 'מא'], { kind: 'add', value: 100 });                          // מאה
+add(['מה', 'מא', 'מהיה', 'מאיה', 'מיאה', 'מהא', 'מאא'], { kind: 'add', value: 100 });                          // מאה
 add(['מתאים', 'מתיים', 'מאטיים', 'מתאיים', 'מטאים'], { kind: 'add', value: 200 }); // מאתיים
 add(['מעות'], { kind: 'hundreds' });                                     // מאות
 add(['אשר', 'אשרה'], { kind: 'add', value: 10 });                        // עשר, עשרה
