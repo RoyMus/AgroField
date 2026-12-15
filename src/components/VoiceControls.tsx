@@ -7,10 +7,6 @@ import { useTranslation } from 'react-i18next';
 import { useEngineChoice, setEngineChoice, type VoiceEngine } from "@/lib/voice/engineChoice";
 import { canChooseEngine } from "@/hooks/useVoiceRecording";
 
-/** On iPhone, iPad and Mac the browser's recognizer is Apple's. */
-const isApple = () =>
-  typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
-
 interface VoiceControlsProps {
   isRecording: boolean;
   interimTranscript?: string;
@@ -36,7 +32,7 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
   const engine = useEngineChoice();
   const engines: { id: VoiceEngine; label: string }[] = [
     { id: 'whisper', label: 'Whisper' },
-    { id: 'browser', label: isApple() ? 'Apple' : t('voice.engineDevice') },
+    { id: 'browser', label: t('voice.engineBrowser') },
   ];
 
   // Briefly show what was heard so misrecognitions are visible

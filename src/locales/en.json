@@ -113,7 +113,7 @@
     "readBackOff": "Read-back off",
     "notUnderstood": "Didn't catch that, say it again",
     "engine": "Speech recognition",
-    "engineDevice": "This phone"
+    "engineBrowser": "Browser"
   },
   "fetch": {
     "errorTitle": "Error",
