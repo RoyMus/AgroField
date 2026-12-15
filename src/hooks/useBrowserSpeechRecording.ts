@@ -63,6 +63,9 @@ const wordsOf = (segments: Segment[]) =>
 /** True if the text has an actual letter or digit (iOS sometimes shows just "."). */
 const hasContent = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
+/** After a read-back, a short pause before listening again, so iOS can hand the audio back to the mic. */
+const RESUME_AFTER_SPEECH_MS = 150;
+
 const getRecognitionCtor = () =>
   typeof window === 'undefined' ? undefined : window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -84,6 +87,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
   // All mutable state lives here, so the controller below is created once.
   const s = useRef({
     wanted: false,      // voice mode is on (user intent)
+    muted: false,       // a value is being read aloud: no session meanwhile
     rec: null as SpeechRecognition | null, // the current session's recognizer
     startedAt: 0,
     lastEventAt: 0,
@@ -189,7 +193,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     const startSession = () => {
       clearRestart();
-      if (!s.wanted || s.rec) return;
+      if (!s.wanted || s.muted || s.rec) return;
       const Ctor = getRecognitionCtor();
       if (!Ctor) return fail('unsupported');
 
@@ -275,7 +279,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     /** Safety net: replaces a session that never started or went quiet for long. */
     const watchdog = () => {
-      if (!s.wanted) return;
+      if (!s.wanted || s.muted) return;
       if (!s.rec) {
         if (!s.restartTimer) startSession();
         return;
@@ -311,12 +315,29 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     const stop = () => {
       s.wanted = false;
+      s.muted = false;
       clearRestart();
       kill();
       setIsRecording(false);
     };
 
-    return { start, stop, watchdog };
+    /**
+     * Read-back. Speaking while the recognizer listens left iOS deaf, so the
+     * session is ended before the app speaks (what it heard was already
+     * delivered) and a fresh one starts once it is done.
+     */
+    const setMuted = (muted: boolean) => {
+      if (muted === s.muted) return;
+      s.muted = muted;
+      if (muted) {
+        clearRestart();
+        kill();
+      } else if (s.wanted) {
+        scheduleRestart(RESUME_AFTER_SPEECH_MS);
+      }
+    };
+
+    return { start, stop, watchdog, setMuted };
   }, [s]);
 
   useEffect(() => {
@@ -346,7 +367,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     lastHeard,
     isProcessing: false,
     onResult,
-    // Speaking while this engine listens is what left iOS deaf: no read-back.
-    setMuted: null,
+    setMuted: ctl.setMuted,
   };
 };
