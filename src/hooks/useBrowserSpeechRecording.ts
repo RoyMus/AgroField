@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { logVoiceEvent as trace } from '@/lib/voice/missLog';
+import { isReadBackEnabled } from '@/lib/voice/readBack';
 import { classifyTranscript, joinSegments, Segment } from '@/lib/voice/classify';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
@@ -94,6 +95,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     wanted: false,      // voice mode is on (user intent)
     muted: false,       // a value is being read aloud: no session meanwhile
     released: null as Promise<void> | null, // resolves once a muted session let go of the mic
+    held: null as MediaStream | null, // mic kept open while voice mode is on (read-back)
     rec: null as SpeechRecognition | null, // the current session's recognizer
     startedAt: 0,
     lastEventAt: 0,
@@ -141,6 +143,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       s.wanted = false;
       clearRestart();
       kill('fail');
+      releaseMic();
       setIsRecording(false);
       setError(code);
     };
@@ -229,7 +232,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       rec.onstart = () => {
         if (!current()) return;
         s.confirmed = true;
-        trace('onstart', { after: Date.now() - s.startedAt });
+        trace('onstart', { after: Date.now() - s.startedAt, held: !!s.held });
         s.lastEventAt = Date.now();
         setIsListening(true);
       };
@@ -328,6 +331,39 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         .then(status => { if (status.state === 'denied' && s.wanted && !s.everWorked) fail('not-allowed'); })
         .catch(() => { /* Permissions API or 'microphone' not supported */ });
       startSession();
+      if (isReadBackEnabled()) holdMic();
+    };
+
+    /**
+     * With read-back, keep a mic stream open while voice mode is on, like the
+     * Whisper engine does (and read-back works there). Field log: once Safari
+     * had spoken, every later recognition session on iPhone heard nothing.
+     * Holding the mic should keep the page set up to record and play.
+     */
+    const holdMic = () => {
+      if (s.held || !navigator.mediaDevices?.getUserMedia) return;
+      const since = Date.now();
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+        if (!s.wanted) { stream.getTracks().forEach(t => t.stop()); return; }
+        s.held = stream;
+        const track = stream.getAudioTracks()[0];
+        trace('mic-held', { after: Date.now() - since });
+        if (track) {
+          track.onmute = () => trace('held-mic-muted');
+          track.onunmute = () => trace('held-mic-unmuted');
+          track.onended = () => trace('held-mic-ended');
+        }
+        // A session started before the mic was held: start it afresh.
+        if (s.rec && !s.muted && !s.everWorked) {
+          kill('mic-held');
+          scheduleRestart(RESUME_AFTER_SPEECH_MS);
+        }
+      }).catch(e => trace('mic-hold-failed', { name: e instanceof Error ? e.name : String(e) }));
+    };
+
+    const releaseMic = () => {
+      s.held?.getTracks().forEach(t => t.stop());
+      s.held = null;
     };
 
     const stop = () => {
@@ -335,6 +371,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       s.muted = false;
       clearRestart();
       kill('voice-off');
+      releaseMic();
       trace('voice-off');
       setIsRecording(false);
     };

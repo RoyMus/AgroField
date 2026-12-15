@@ -351,6 +351,28 @@ describe('useVoiceRecording', () => {
       expect(ready).toBe(true);
     });
 
+    it('with read-back, keeps a mic stream open during voice mode, then a fresh session', async () => {
+      const track = { stop: vi.fn(), onmute: null, onunmute: null, onended: null };
+      const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+      const getUserMedia = vi.fn(async () => stream);
+      Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
+      try {
+        traced.events = [];
+        await run(() => { hook.startRecording(); });
+        expect(getUserMedia).toHaveBeenCalledTimes(1);
+        await advance(400);
+        expect(traced.events.map(e => e.event)).toContain('mic-held');
+        expect(FakeRecognition.instances).toHaveLength(2); // restarted once the mic was held
+        await run(() => emit(rec(), [['five', true]]));
+        await advance(1300);
+        expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
+        await run(() => { hook.stopRecording(); });
+        expect(track.stop).toHaveBeenCalled();
+      } finally {
+        delete (navigator as unknown as { mediaDevices?: unknown }).mediaDevices;
+      }
+    });
+
     it('stopping voice mode while muted does not start listening again', async () => {
       await run(() => { hook.startRecording(); });
       await advance(700);
