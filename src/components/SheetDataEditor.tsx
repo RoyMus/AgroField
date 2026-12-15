@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { useVoiceRecording, getVoiceEngine, VoiceResult } from "@/hooks/useVoiceRecording";
+import { useVoiceRecording, VoiceResult } from "@/hooks/useVoiceRecording";
 import { parseNumber } from "@/lib/voice/hebrewNumbers";
 import { speak, stopSpeaking, unlockSpeech } from "@/lib/voice/speak";
 import { isReadBackEnabled } from "@/lib/voice/readBack";
 import { isNumberColumn } from "@/lib/voice/numberColumn";
-import { logMiss, logVoiceEvent } from "@/lib/voice/missLog";
+import { logMiss } from "@/lib/voice/missLog";
 import { fetchColumnDecimals, patternForDecimals } from "@/lib/sheets/decimals";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { getData } from "@/hooks/getData";
@@ -477,31 +477,21 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const readAloud = (text: string) => {
     if (!isRecordingRef.current || !setMuted || !isReadBackEnabled()) return;
     const id = ++readAloudIdRef.current;
-    const tracing = getVoiceEngine() === 'browser';
-    if (tracing) logVoiceEvent('speak', { text });
-    const ready = setMuted(true);
-    const startedAt = Date.now();
-    const go = () => {
-      // Replaced by a newer read-back, or voice mode ended, while waiting.
-      if (id !== readAloudIdRef.current || !isRecordingRef.current) return;
-      if (tracing) logVoiceEvent('speak-now', { waited: Date.now() - startedAt });
-      speak(text, {
-        lang: speechLang,
-        langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
-        onDone: (result) => {
-          if (tracing) logVoiceEvent('spoke', { result, ms: Date.now() - startedAt });
-          // A replaced read-back leaves the mic to the one that replaced it.
-          if (result === 'replaced' && id !== readAloudIdRef.current) return;
-          setMuted(false);
-          if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
-          if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
-            ttsWarnedRef.current = true;
-            toast({ title: t('voice.ttsUnavailable'), description: t('voice.ttsUnavailableDesc') });
-          }
-        },
-      });
-    };
-    if (ready instanceof Promise) void ready.then(go); else go();
+    setMuted(true);
+    speak(text, {
+      lang: speechLang,
+      langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
+      onDone: (result) => {
+        // A replaced read-back leaves the mic to the one that replaced it.
+        if (result === 'replaced' && id !== readAloudIdRef.current) return;
+        setMuted(false);
+        if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
+        if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
+          ttsWarnedRef.current = true;
+          toast({ title: t('voice.ttsUnavailable'), description: t('voice.ttsUnavailableDesc') });
+        }
+      },
+    });
   };
 
   // Set when a read-back already announced the next cell ("7.5, חנקה"), so
@@ -733,17 +723,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
     if (!isRecording) {
       console.log('Starting voice recording...');
       // Inside the tap: iOS only allows speech once the page has spoken from a gesture.
-      // That speech, played while the recognizer starts, leaves the phone's own
-      // recognizer deaf on iPhone: once it has played, listen afresh.
-      if (setMuted && isReadBackEnabled()) {
-        const restartListening = getVoiceEngine() === 'browser';
-        unlockSpeech(() => {
-          if (!restartListening) return;
-          logVoiceEvent('unlocked');
-          setMuted(true);
-          setMuted(false);
-        });
-      }
+      if (setMuted && isReadBackEnabled()) unlockSpeech();
       await startRecording();
       toast({
         title: t('editor.recordingStarted'),

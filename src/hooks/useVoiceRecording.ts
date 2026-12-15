@@ -1,7 +1,7 @@
 import { useBrowserSpeechRecording, isBrowserSpeechSupported } from './useBrowserSpeechRecording';
 import { useWhisperRecording, isWhisperSupported } from './useWhisperRecording';
 import type { VoiceRecordingConfig, UseVoiceRecordingReturn } from '@/lib/voice/types';
-import { getEngineChoice, useEngineChoice, type VoiceEngine } from '@/lib/voice/engineChoice';
+import { useEngineChoice, type VoiceEngine } from '@/lib/voice/engineChoice';
 
 export type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 export { classifyTranscript } from '@/lib/voice/classify';
@@ -21,9 +21,6 @@ const resolveEngine = (choice: VoiceEngine): VoiceEngine => {
   if (choice === 'browser' && isBrowserSpeechSupported()) return 'browser';
   return 'whisper';
 };
-
-/** The engine voice input uses now. */
-export const getVoiceEngine = (): VoiceEngine => resolveEngine(getEngineChoice());
 
 export const useVoiceRecording = (config: VoiceRecordingConfig): UseVoiceRecordingReturn => {
   // Both engines stay idle unless started; the picker is only shown while
