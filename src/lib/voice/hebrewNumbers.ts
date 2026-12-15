@@ -188,18 +188,66 @@ const splitWords = (text: string): string[] => {
   return words;
 };
 
-const tokenizeHebrew = (text: string): Token[] | null => {
-  const tokens: Token[] = [];
-  for (const word of splitWords(joinSplitWords(normalizeHebrew(text)))) {
-    if (word === '.') { tokens.push({ kind: 'decimal' }); continue; }
-    if (word.startsWith(FRACTION_MARKER)) {
-      tokens.push({ kind: 'fraction', value: parseFloat(word.slice(FRACTION_MARKER.length)) });
-      continue;
+/** A number word one letter away from word, if exactly one meaning is. */
+const oneLetterOff = (word: string): Lex | undefined => {
+  const forms = word.length > 2 && word.startsWith('ו') ? [word, word.slice(1)] : [word];
+  let found: Lex | undefined;
+  for (const [known, lex] of Object.entries(HE_LEXICON)) {
+    if (known.length < 3) continue;
+    if (!forms.some(f => f.length >= 3 && editDistance(f, known) === 1)) continue;
+    if (found && JSON.stringify(found) !== JSON.stringify(lex)) return undefined; // ambiguous
+    found = lex;
+  }
+  return found;
+};
+
+const editDistance = (a: string, b: string): number => {
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
     }
-    if (/^\d+(\.\d+)?$/.test(word)) { tokens.push({ kind: 'digits', text: word }); continue; }
-    const lex = lookupHebrew(word);
-    if (!lex) return null; // a non-number word → not a number utterance
-    tokens.push(lex);
+  }
+  return prev[b.length];
+};
+
+const tokenizeHebrew = (text: string): Token[] | null => {
+  const words = splitWords(joinSplitWords(normalizeHebrew(text)));
+  // First pass: what each word is on its own (undefined: not a number word).
+  const found: (Token | undefined)[] = words.map(word => {
+    if (word === '.') return { kind: 'decimal' };
+    if (word.startsWith(FRACTION_MARKER)) {
+      return { kind: 'fraction', value: parseFloat(word.slice(FRACTION_MARKER.length)) };
+    }
+    if (/^\d+(\.\d+)?$/.test(word)) return { kind: 'digits', text: word };
+    return lookupHebrew(word);
+  });
+  const unknown = new Map<number, string>();
+  // Whisper splits a number word in two ("מתי אם" for מאתיים): join
+  // neighbours that are no number words on their own.
+  const joined: (Token | undefined)[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const next = words[i + 1];
+    if (!found[i] && next !== undefined && !found[i + 1]) {
+      const lex = lookupHebrew(words[i] + next);
+      if (lex) { joined.push(lex); i++; continue; }
+    }
+    joined.push(found[i] ?? undefined);
+    if (!found[i]) unknown.set(joined.length - 1, words[i]);
+  }
+  if (joined.every(t => t === undefined)) return null;
+
+  // Beside other number words, a word one letter off counts ("עשו" for
+  // עשר); never on its own, so ordinary text is not read as a number.
+  const tokens: Token[] = [];
+  for (let i = 0; i < joined.length; i++) {
+    const tok = joined[i] ?? oneLetterOff(unknown.get(i)!);
+    if (!tok) return null; // a non-number word → not a number utterance
+    tokens.push(tok);
   }
   return tokens;
 };
