@@ -111,7 +111,9 @@
     "ttsUnavailableDesc": "Voice input still works. To hear values read back, check the volume and, on iPhone, that silent mode is off.",
     "readBackOn": "Reading values aloud",
     "readBackOff": "Read-back off",
-    "notUnderstood": "Didn't catch that, say it again"
+    "notUnderstood": "Didn't catch that, say it again",
+    "engine": "Speech recognition",
+    "engineDevice": "This phone"
   },
   "fetch": {
     "errorTitle": "Error",

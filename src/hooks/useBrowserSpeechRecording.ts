@@ -66,6 +66,9 @@ const hasContent = (text: string) => /[\p{L}\p{N}]/u.test(text);
 const getRecognitionCtor = () =>
   typeof window === 'undefined' ? undefined : window.SpeechRecognition || window.webkitSpeechRecognition;
 
+/** The browser has its own speech recognizer (on iPhone, Apple's). */
+export const isBrowserSpeechSupported = () => !!getRecognitionCtor();
+
 /** Voice input through the browser's Web Speech API (SpeechRecognition). */
 export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoiceRecordingReturn => {
   const [isRecording, setIsRecording] = useState(false);

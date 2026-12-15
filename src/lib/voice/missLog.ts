@@ -5,6 +5,7 @@
  * can write to but not read back. Entries are sent in small batches.
  */
 import { supabase } from '@/integrations/supabase/client';
+import { getEngineChoice } from './engineChoice';
 
 export interface Miss {
   /** What the speech server returned. */
@@ -33,7 +34,7 @@ const deviceId = () => {
   }
 };
 
-const queue: (Miss & { at: string })[] = [];
+const queue: (Miss & { engine: string; at: string })[] = [];
 let pageId = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -57,7 +58,7 @@ const send = () => {
 /** Records a miss; sent a few seconds later, or when the page is hidden. */
 export const logMiss = (miss: Miss, sheetId?: string) => {
   if (sheetId) pageId = sheetId;
-  queue.push({ ...miss, at: new Date().toISOString() });
+  queue.push({ ...miss, engine: getEngineChoice(), at: new Date().toISOString() });
   if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
 };
 
