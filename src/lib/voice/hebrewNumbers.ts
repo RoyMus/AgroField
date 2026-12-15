@@ -117,7 +117,15 @@ const indexBySound = () => {
 const soundsLike = (word: string): Lex | undefined => {
   if (!/^[א-ת]+$/.test(word)) return undefined;
   if (BY_SOUND.size === 0) indexBySound();
-  return BY_SOUND.get(skeleton(word)) ?? undefined;
+  const key = skeleton(word);
+  const lex = BY_SOUND.get(key);
+  if (lex !== null) return lex;
+  // Sounds like several (ארבא: ארבע or רבע): the one spelled closest, if
+  // only one is a letter away.
+  const near = Object.entries(HE_LEXICON)
+    .filter(([w]) => skeleton(w) === key && editDistance(w, word) <= 1)
+    .map(([, l]) => JSON.stringify(l));
+  return new Set(near).size === 1 ? JSON.parse(near[0]) as Lex : undefined;
 };
 
 const lookupHebrew = (word: string): Lex | undefined => {
@@ -163,7 +171,8 @@ const splitWords = (text: string): string[] => {
     if (!word) return;
     if (word === '.') { words.push('.'); return; }
     // Conjunction before digits: "ו2", "ו-2"
-    const vavDigits = word.match(/^ו-?(\d+)$/);
+    // A prefix before digits: "ו2", "ו-2", "ב-12", "ל-7.5"
+    const vavDigits = word.match(/^[ובהלמש]-?(\d+(?:\.\d+)?)$/);
     if (vavDigits) { words.push(vavDigits[1]); return; }
     // A pure numeric token (possibly with a decimal point) stays intact.
     if (/^\d+(\.\d+)?$/.test(word)) { words.push(word); return; }
@@ -215,6 +224,18 @@ const editDistance = (a: string, b: string): number => {
   return prev[b.length];
 };
 
+/** Splits a word made of two number words, spelled exactly; else undefined. */
+const splitGlued = (word: string): Lex[] | undefined => {
+  const exact = (w: string) =>
+    HE_LEXICON[w] ?? (w.length > 1 && w.startsWith('ו') ? HE_LEXICON[w.slice(1)] : undefined);
+  for (let i = 2; i <= word.length - 2; i++) {
+    const a = exact(word.slice(0, i));
+    const b = exact(word.slice(i));
+    if (a && b) return [a, b];
+  }
+  return undefined;
+};
+
 const tokenizeHebrew = (text: string): Token[] | null => {
   const words = splitWords(joinSplitWords(normalizeHebrew(text)));
   // First pass: what each word is on its own (undefined: not a number word).
@@ -236,6 +257,9 @@ const tokenizeHebrew = (text: string): Token[] | null => {
       const lex = lookupHebrew(words[i] + next);
       if (lex) { joined.push(lex); i++; continue; }
     }
+    // Two number words written as one ("עשריםושלוש", "שלושמאות").
+    const glued = found[i] ? undefined : splitGlued(words[i]);
+    if (glued) { joined.push(...glued); continue; }
     joined.push(found[i] ?? undefined);
     if (!found[i]) unknown.set(joined.length - 1, words[i]);
   }
@@ -335,8 +359,39 @@ const evalDecimalPart = (tokens: Token[]): string | null => {
 const formatNumber = (n: number): string =>
   Number.isInteger(n) ? String(n) : String(parseFloat(n.toFixed(6)));
 
-export const parseHebrewNumber = (text: string): string | null => {
-  const whole = normalizeHebrew(text).replace(/(\d),(\d)/g, '$1.$2').replace(/\.$/, '').trim();
+/*
+ * What Whisper adds around a spoken number, removed before parsing:
+ * hesitation before it ("אה, שבע"), a unit after it ("12 אחוז"), the
+ * subtitle sign-off it invents ("שבע. תודה."), and the number said twice.
+ */
+const LEADING_FILLERS = new Set(['אה', 'אהה', 'אההה', 'אמ', 'אממ', 'אמממ', 'אממממ', 'הממ', 'אמ', 'נו', 'אז', 'טוב', 'אוקיי', 'אוקי', 'בערך', 'זה', 'יש', 'רשום', 'תרשום', 'תכתוב', 'כתוב']);
+const TRAILING_WORDS = new Set([
+  'אחוז', 'אחוזים', 'ליטר', 'ליטרים', 'מעלות', 'מעלה', 'קוב', 'קילו', 'קילוגרם', 'גרם', 'טון',
+  'דקות', 'דקה', 'שניות', 'שעות', 'שעה', 'סמ', 'סנטימטר', 'מטר', 'מטרים', 'ממ', 'מל', 'מיליליטר',
+  'יחידות', 'בערך', 'תודה', 'רבה', 'תודה רבה',
+]);
+const tidy = (text: string): string => {
+  let t = normalizeHebrew(text)
+    .replace(/[\u2026]/g, '.') // "…"
+    .replace(/([א-ת])-([א-ת])/g, '$1 $2') // "אחת-עשרה"
+    .replace(/(^|[^\d.])([1-9]\d{0,2}),(\d{3})(?![\d,])/g, '$1$2$3') // "1,200": a thousands comma
+    .replace(/(\d)\s*%/g, '$1 אחוז');
+  const words = t.split(/\s+/).filter(Boolean);
+  const bare = (w: string) => w.replace(/^[.,!?…"]+|[.,!?…"]+$/g, '');
+  while (words.length > 1 && LEADING_FILLERS.has(bare(words[0]))) words.shift();
+  while (words.length > 1 && TRAILING_WORDS.has(bare(words[words.length - 1]))) words.pop();
+  // Said twice: "שבע שבע", "12. 12."
+  const half = words.length / 2;
+  if (words.length % 2 === 0 && words.slice(0, half).map(bare).join(' ') === words.slice(half).map(bare).join(' ')) {
+    words.splice(half);
+  }
+  t = words.join(' ').replace(/[.,!?]+$/, '');
+  return t;
+};
+
+export const parseHebrewNumber = (input: string): string | null => {
+  const text = tidy(input);
+  const whole = text.replace(/(\d),(\d)/g, '$1.$2').replace(/\.$/, '').trim();
   if (/^-?\d+(\.\d+)?$/.test(whole)) return whole;
 
   const tokens = tokenizeHebrew(text);
