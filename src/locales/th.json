@@ -112,7 +112,7 @@
     "readBackOff": "ปิดการอ่านออกเสียง",
     "notUnderstood": "ไม่เข้าใจ กรุณาพูดอีกครั้ง",
     "engine": "การรู้จำเสียง",
-    "engineDevice": "โทรศัพท์นี้"
+    "engineBrowser": "เบราว์เซอร์"
   },
   "fetch": {
     "errorTitle": "ข้อผิดพลาด",

@@ -113,7 +113,7 @@
     "readBackOff": "הקראה כבויה",
     "notUnderstood": "לא הבנתי, אמור שוב",
     "engine": "זיהוי דיבור",
-    "engineDevice": "הטלפון"
+    "engineBrowser": "דפדפן"
   },
   "fetch": {
     "errorTitle": "שגיאה",
