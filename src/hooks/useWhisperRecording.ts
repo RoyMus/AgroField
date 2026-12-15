@@ -90,7 +90,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
   const [error, setError] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [pending, setPending] = useState(0);
-  const [hearingSpeech, setHearingSpeech] = useState(false);
   const [lastHeard, setLastHeard] = useState<{ text: string; at: number } | null>(null);
 
   const configRef = useRef(config);
@@ -249,12 +248,7 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
             ort.env.logLevel = 'error';
             ort.env.wasm.numThreads = 1;
           },
-          onSpeechStart: () => { if (s.wanted && !s.muted) setHearingSpeech(true); },
-          onVADMisfire: () => setHearingSpeech(false),
-          onSpeechEnd: (audio) => {
-            setHearingSpeech(false);
-            if (s.wanted && !s.muted) onClip(audio);
-          },
+          onSpeechEnd: (audio) => { if (s.wanted && !s.muted) onClip(audio); },
           onFrameProcessed: (_probs, frame) => {
             if (!s.wanted || s.muted) return;
             const now = Date.now();
@@ -330,7 +324,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
       s.listeningSince = 0;
       s.awaitingAudio = false;
       setIsListening(false);
-      setHearingSpeech(false);
       return s.vad?.pause().catch(() => {});
     };
 
@@ -448,7 +441,6 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
     interim: '',
     isListening,
     isProcessing: isRecording && pending > 0,
-    isHearingSpeech: isRecording && hearingSpeech,
     lastHeard,
     onResult,
     setMuted: ctl.setMuted,
