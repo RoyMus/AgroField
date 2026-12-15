@@ -60,10 +60,12 @@ let hook: Hook;
 let root: Root;
 let container: HTMLDivElement;
 let results: unknown[];
+/** Runs after each delivered result (the app reacting to it). */
+let afterResult: (() => void) | null = null;
 
 const Harness = () => {
   hook = useVoiceRecording(config);
-  hook.onResult(r => results.push(r));
+  hook.onResult(r => { results.push(r); afterResult?.(); });
   return null;
 };
 
@@ -85,6 +87,7 @@ beforeEach(async () => {
   FakeRecognition.instances = [];
   FakeRecognition.swallowNextStart = false;
   results = [];
+  afterResult = null;
   (window as unknown as { webkitSpeechRecognition: unknown }).webkitSpeechRecognition = FakeRecognition;
   container = document.createElement('div');
   root = createRoot(container);
@@ -264,6 +267,42 @@ describe('useVoiceRecording', () => {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)');
     });
     afterEach(() => { vi.restoreAllMocks(); });
+
+    it('read-back: ends the session while the app speaks, listens again after', async () => {
+      // The app reads each value back: mute on delivery, unmute when speech is done.
+      let mutedSince = -1;
+      afterResult = () => { hook.setMuted!(true); mutedSince = Date.now(); };
+      await run(() => { hook.startRecording(); });
+      await advance(700);
+      const first = rec();
+      await run(() => emit(first, [['five', true]]));
+      await advance(1300);
+      expect(results).toMatchObject([{ kind: 'number', value: '5' }]);
+      expect(first.running).toBe(false);       // stopped before speaking
+      expect(hook.isListening).toBe(false);
+      await advance(3000);                       // still speaking: no new session, watchdog quiet
+      expect(FakeRecognition.instances).toHaveLength(1);
+      expect(mutedSince).toBeGreaterThan(0);
+      await run(() => hook.setMuted!(false));    // done speaking
+      await advance(200);
+      expect(FakeRecognition.instances).toHaveLength(2);
+      const second = rec();
+      expect(second.running).toBe(true);
+      await run(() => emit(second, [['five', true]]));
+      await advance(1300);
+      expect(results).toHaveLength(2);           // the next value is heard as usual
+    });
+
+    it('stopping voice mode while muted does not start listening again', async () => {
+      await run(() => { hook.startRecording(); });
+      await advance(700);
+      await run(() => hook.setMuted!(true));
+      await run(() => { hook.stopRecording(); });
+      await run(() => hook.setMuted!(false));
+      await advance(3000);
+      expect(FakeRecognition.instances).toHaveLength(1);
+      expect(hook.isRecording).toBe(false);
+    });
 
     it('uses one session and delivers each phrase after a pause, without ending it', async () => {
       await run(() => { hook.startRecording(); });
