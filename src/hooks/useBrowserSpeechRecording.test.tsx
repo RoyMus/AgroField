@@ -4,6 +4,14 @@ import { act, createElement } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { useBrowserSpeechRecording as useVoiceRecording } from './useBrowserSpeechRecording';
 import type { VoiceRecordingConfig } from '@/lib/voice/types';
+import { setReadBackEnabled } from '@/lib/voice/readBack';
+
+vi.mock('@/lib/voice/missLog', () => ({ logVoiceEvent: () => {} }));
+/** The silent speech that unlocks speaking: plays when allowed, ended by the test. */
+const unlock = vi.hoisted(() => ({ plays: false, end: () => {} }));
+vi.mock('@/lib/voice/speak', () => ({
+  unlockSpeech: (onDone: () => void) => { unlock.end = onDone; return unlock.plays; },
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,6 +89,8 @@ const instantEnds = async (n: number) => {
 const run = async (fn: () => void) => { await act(async () => { fn(); }); };
 
 beforeEach(async () => {
+  setReadBackEnabled(false);
+  unlock.plays = false;
   vi.useFakeTimers();
   FakeRecognition.instances = [];
   FakeRecognition.swallowNextStart = false;
@@ -338,5 +348,157 @@ describe('useVoiceRecording', () => {
       expect(rec()).not.toBe(r);
       expect(rec().running).toBe(true);
     });
+  });
+});
+
+/** A mic as on iOS: it goes dead when the page speaks while it is open. */
+class FakeMic {
+  static opened: FakeMic[] = [];
+  /** How many of the next mics are dead from the start. */
+  static deadNext = 0;
+  readyState = 'live'; muted = false;
+  onmute: (() => void) | null = null;
+  onended: (() => void) | null = null;
+  constructor() {
+    if (FakeMic.deadNext > 0) { FakeMic.deadNext--; this.muted = true; }
+    FakeMic.opened.push(this);
+  }
+  stop() { this.readyState = 'ended'; }
+  get open() { return this.readyState === 'live'; }
+}
+const openMics = () => FakeMic.opened.filter(m => m.open);
+
+describe('read-back on iOS', () => {
+  const ua = navigator.userAgent;
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'iPhone', configurable: true });
+    FakeMic.opened = [];
+    FakeMic.deadNext = 0;
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      getUserMedia: async () => {
+        const mic = new FakeMic();
+        return { getTracks: () => [mic], getAudioTracks: () => [mic] };
+      },
+    } });
+    setReadBackEnabled(true);
+  });
+  afterEach(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+    delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+  });
+  const settle = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+  /** Speaks as the editor does; checks nothing holds the audio meanwhile. */
+  const readBack = async () => {
+    let maySpeak = false;
+    await run(() => { void Promise.resolve(hook.setMuted(true)).then(() => { maySpeak = true; }); });
+    await settle(1200);
+    expect(maySpeak).toBe(true);
+    expect(openMics()).toHaveLength(0);
+    expect(rec()?.running ?? false).toBe(false);
+    await settle(2000); // speaking
+    expect(openMics()).toHaveLength(0); // the watchdog leaves it alone
+    await run(() => { void hook.setMuted(false); });
+    await settle(1000);
+  };
+
+  it('listens only once a mic is live, on a fresh one after every read-back', async () => {
+    await run(() => { hook.startRecording(); });
+    expect(FakeRecognition.instances).toHaveLength(0);
+    await settle(500);
+    for (let i = 1; i <= 8; i++) {
+      expect(rec().running).toBe(true);
+      expect(openMics()).toHaveLength(1);
+      expect(FakeMic.opened).toHaveLength(i);
+      await run(() => rec().say('five'));
+      await settle(700);
+      expect(results).toHaveLength(i);
+      await readBack();
+    }
+    expect(hook.isListening).toBe(true);
+  });
+
+  it('replaces a mic that comes back dead before listening', async () => {
+    await run(() => { hook.startRecording(); });
+    await settle(500);
+    const before = FakeRecognition.instances.length;
+    FakeMic.deadNext = 2;
+    await readBack();
+    expect(FakeRecognition.instances).toHaveLength(before); // not on a dead mic
+    await settle(3000);
+    expect(FakeRecognition.instances).toHaveLength(before + 1);
+    expect(FakeMic.opened).toHaveLength(4);
+    expect(openMics()).toHaveLength(1);
+  });
+
+  it('says so when no mic comes alive, instead of pretending to listen', async () => {
+    FakeMic.deadNext = 99;
+    await run(() => { hook.startRecording(); });
+    await settle(10000);
+    expect(hook.error).toBe('interrupted');
+    expect(hook.isRecording).toBe(false);
+    expect(openMics()).toHaveLength(0);
+  });
+
+  it('starts over when the mic goes dead while listening, keeping what was heard', async () => {
+    await run(() => { hook.startRecording(); });
+    await settle(500);
+    await run(() => { rec().say('five'); FakeMic.opened[0].muted = true; FakeMic.opened[0].onmute?.(); });
+    await settle(1000);
+    expect(results).toHaveLength(1);
+    expect(openMics()).toHaveLength(1);
+    expect(FakeRecognition.instances).toHaveLength(2);
+    expect(rec().running).toBe(true);
+  });
+
+  it('waits for the silent unlock speech before opening the mic', async () => {
+    unlock.plays = true;
+    await run(() => { hook.startRecording(); });
+    await settle(900);
+    expect(FakeMic.opened).toHaveLength(0);
+    await run(() => unlock.end());
+    await settle(500);
+    expect(rec().running).toBe(true);
+  });
+
+  it('turning voice mode off at any point closes the mic for good', async () => {
+    for (const at of [0, 60, 500]) {
+      await run(() => { hook.startRecording(); });
+      await settle(at);
+      await run(() => { hook.stopRecording(); });
+      await settle(5000);
+      expect(openMics()).toHaveLength(0);
+      expect(rec()?.running ?? false).toBe(false);
+    }
+  });
+
+  it('holds no mic with read-back off', async () => {
+    setReadBackEnabled(false);
+    await run(() => { hook.startRecording(); });
+    await settle(500);
+    expect(FakeMic.opened).toHaveLength(0);
+    expect(rec().running).toBe(true);
+  });
+});
+
+describe('read-back elsewhere', () => {
+  it('ends the session before speaking and starts a new one after', async () => {
+    setReadBackEnabled(true);
+    await run(() => { hook.startRecording(); });
+    await advance(20);
+    let maySpeak = false;
+    const first = rec();
+    await run(() => { void Promise.resolve(hook.setMuted(true)).then(() => { maySpeak = true; }); });
+    expect(first.running).toBe(false);
+    expect(maySpeak).toBe(false);
+    await advance(800);
+    await advance(150);
+    expect(maySpeak).toBe(true);
+    await advance(5000);
+    expect(rec()).toBe(first);
+    await run(() => { void hook.setMuted(false); });
+    await advance(200);
+    expect(rec()).not.toBe(first);
+    expect(rec().running).toBe(true);
   });
 });

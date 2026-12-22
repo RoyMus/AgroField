@@ -61,6 +61,14 @@ describe('short commands Whisper is unsure about', () => {
   });
 });
 
+describe('a number said twice', () => {
+  const clean = (text: string) => cleanTranscript({ text, noSpeechProb: 0, avgLogprob: 0 });
+  it.each([
+    ['שבע. שבע.', 'שבע'], ['12. 12.', '12'], ['7.5. 7.5.', '7.5'],
+    ['שבע. שמונה.', 'שבע. שמונה'], ['6.6.', '6.6'],
+  ])('%s → %s', (heard, expected) => { expect(clean(heard)).toBe(expected); });
+});
+
 describe('normalizeLevel', () => {
   const peak = (a: Float32Array) => Math.max(...Array.from(a, Math.abs));
   it('raises quiet speech to a normal level', () => {
