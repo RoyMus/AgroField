@@ -1,6 +1,6 @@
 /**
- * Helpers for the server speech-to-text engine (Groq Whisper through the
- * Supabase edge function `transcribe`).
+ * Helpers for the server speech-to-text engine (ElevenLabs Scribe or Groq
+ * Whisper, through the Supabase edge function `transcribe`).
  */
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
@@ -119,6 +119,10 @@ export class TranscribeError extends Error {
   }
 }
 
+let lastProvider: string | null = null;
+/** The service that transcribed the last utterance ("elevenlabs", "groq"), for the voice log. */
+export const getLastProvider = () => lastProvider;
+
 /** Sends one utterance to the `transcribe` edge function. */
 export const transcribe = async (
   samples: Float32Array,
@@ -165,6 +169,7 @@ const transcribeOnce = async (
     }
     throw new TranscribeError('network');
   }
+  lastProvider = data?.provider ?? null;
   return {
     text: String(data?.text ?? ''),
     noSpeechProb: Number(data?.noSpeechProb ?? 0),

@@ -6,6 +6,7 @@
  */
 import { supabase } from '@/integrations/supabase/client';
 import { getEngineChoice } from './engineChoice';
+import { getLastProvider } from './whisper';
 
 export interface Miss {
   /** What the speech server returned. */
@@ -56,10 +57,17 @@ const send = () => {
   });
 };
 
+/** "browser", or "whisper" with the service that transcribed ("whisper:elevenlabs"). */
+const engineLabel = () => {
+  const engine = getEngineChoice();
+  const provider = engine === 'whisper' ? getLastProvider() : null;
+  return provider ? `${engine}:${provider}` : engine;
+};
+
 /** Records a miss; sent a few seconds later, or when the page is hidden. */
 export const logMiss = (miss: Miss, sheetId?: string) => {
   if (sheetId) pageId = sheetId;
-  queue.push({ ...miss, engine: getEngineChoice(), at: new Date().toISOString() });
+  queue.push({ ...miss, engine: engineLabel(), at: new Date().toISOString() });
   if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
 };
 
