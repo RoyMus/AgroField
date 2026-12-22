@@ -1,14 +1,12 @@
 // Speech-to-text for voice input: forwards one short utterance (a WAV clip
-// cut by the browser's voice-activity detector) to ElevenLabs Scribe or Groq's
-// hosted Whisper (see providers.ts) and returns the transcript.
+// cut by the browser's voice-activity detector) to Groq's hosted Whisper and
+// returns the transcript.
 //
-// Setup: supabase secrets set ELEVENLABS_API_KEY=... GROQ_API_KEY=gsk_...
-//        Either is enough; with both, Groq is the fallback.
-//        ELEVENLABS_STT_MODEL optionally picks another Scribe model.
+// Setup: supabase secrets set GROQ_API_KEY=gsk_...
 //        supabase functions deploy transcribe
 // Also uses GOOGLE_DRIVE_CLIENT_ID (set for google-drive-auth).
 //
-// Only signed-in users can use it (the quota is shared): the request
+// Only signed-in users can use it (the Groq quota is shared): the request
 // must carry the user's Google access token in the X-Google-Token header,
 // and Google must confirm the token was issued to this app's client ID.
 //
@@ -16,10 +14,8 @@
 //   file     audio/wav, at most MAX_BYTES
 //   language ISO-639-1 code ("he", "en", "th")
 //   prompt   optional vocabulary hint (command words, number formats)
-// Response: { text, noSpeechProb, avgLogprob, duration, provider }
+// Response: { text, noSpeechProb, avgLogprob, duration }
 //   or { error: "not-configured" | "unauthorized" | "rate-limited" | "bad-request" | "upstream", retryAfter? }
-
-import { ProviderError, transcribeClip } from "./providers.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -27,6 +23,9 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
+// The full model: noticeably more accurate in Hebrew than the turbo one.
+const MODEL = "whisper-large-v3";
 // 16 kHz, 16-bit mono WAV is 32 KB per second: this allows ~30 s.
 const MAX_BYTES = 1_000_000;
 const LANGUAGES = new Set(["he", "en", "th"]);
@@ -73,17 +72,16 @@ const isSignedIn = async (token: string, clientId: string): Promise<boolean> => 
   return true;
 };
 
+interface GroqSegment { no_speech_prob?: number; avg_logprob?: number }
+interface GroqResponse { text?: string; duration?: number; segments?: GroqSegment[] }
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "bad-request" }, 405);
 
-  const keys = {
-    elevenLabs: Deno.env.get("ELEVENLABS_API_KEY"),
-    elevenLabsModel: Deno.env.get("ELEVENLABS_STT_MODEL"),
-    groq: Deno.env.get("GROQ_API_KEY"),
-  };
+  const apiKey = Deno.env.get("GROQ_API_KEY");
   const clientId = Deno.env.get("GOOGLE_DRIVE_CLIENT_ID");
-  if ((!keys.elevenLabs && !keys.groq) || !clientId) return json({ error: "not-configured" }, 503);
+  if (!apiKey || !clientId) return json({ error: "not-configured" }, 503);
 
   if (!(await isSignedIn(req.headers.get("x-google-token") ?? "", clientId))) {
     return json({ error: "unauthorized" }, 401);
@@ -102,13 +100,44 @@ Deno.serve(async (req) => {
     return json({ error: "bad-request" }, 400);
   }
 
+  const upstream = new FormData();
+  upstream.append("file", file, "speech.wav");
+  upstream.append("model", MODEL);
+  upstream.append("language", language);
+  upstream.append("response_format", "verbose_json");
+  upstream.append("temperature", "0");
+  if (prompt) upstream.append("prompt", prompt);
+
+  let res: Response;
   try {
-    return json(await transcribeClip({ file, language, prompt }, keys));
+    res = await fetch(GROQ_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: upstream,
+    });
   } catch (e) {
-    console.error("Transcription failed:", e);
-    if (e instanceof ProviderError && e.status === 429) {
-      return json({ error: "rate-limited", retryAfter: e.retryAfter }, 429);
-    }
+    console.error("Groq request failed:", e);
     return json({ error: "upstream" }, 502);
   }
+
+  if (res.status === 429) {
+    const retryAfter = Number(res.headers.get("retry-after")) || undefined;
+    return json({ error: "rate-limited", retryAfter }, 429);
+  }
+  if (!res.ok) {
+    console.error("Groq error", res.status, (await res.text()).slice(0, 500));
+    return json({ error: "upstream" }, 502);
+  }
+
+  const data = (await res.json()) as GroqResponse;
+  const segments = data.segments ?? [];
+  // The clip is one utterance; take the most pessimistic segment.
+  const noSpeechProb = segments.length ? Math.max(...segments.map(s => s.no_speech_prob ?? 0)) : 0;
+  const avgLogprob = segments.length ? Math.min(...segments.map(s => s.avg_logprob ?? 0)) : 0;
+  return json({
+    text: (data.text ?? "").trim(),
+    noSpeechProb,
+    avgLogprob,
+    duration: data.duration ?? null,
+  });
 });
