@@ -34,7 +34,8 @@ const measuresSound = (() => {
 
 const wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
-export type OpenResult = 'live' | 'dead' | 'denied' | 'cancelled';
+/** 'silent': the mic opens but delivers no sound, whatever is tried. */
+export type OpenResult = 'live' | 'silent' | 'dead' | 'denied' | 'cancelled';
 type Trace = (event: string, detail?: Record<string, unknown>) => void;
 
 export const createLiveMic = (trace: Trace = () => {}) => {
@@ -43,6 +44,11 @@ export const createLiveMic = (trace: Trace = () => {}) => {
   let source: MediaStreamAudioSourceNode | null = null;
   let analyser: AnalyserNode | null = null;
   let samples = new Float32Array(0);
+  // With or without echo cancellation: iOS has a separate audio unit for each,
+  // and asking for the other one makes it build a new unit. That is the way
+  // out when the current one is stuck delivering silence (field log: opening
+  // the same one again never helped). What worked last is tried first.
+  let echoCancellation = true;
   // Raised by close() and open(): an open() still under way gives up.
   let generation = 0;
 
@@ -91,10 +97,11 @@ export const createLiveMic = (trace: Trace = () => {}) => {
   const open = async (onLost: () => void): Promise<OpenResult> => {
     drop();
     const mine = ++generation;
+    let silent = false;
     for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
       let opened: MediaStream;
       try {
-        opened = await navigator.mediaDevices.getUserMedia({ audio: true });
+        opened = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation } });
       } catch (e) {
         if (mine !== generation) return 'cancelled';
         const name = (e as { name?: string } | null)?.name;
@@ -124,17 +131,19 @@ export const createLiveMic = (trace: Trace = () => {}) => {
         // Twice in a row: the first samples may be left over from the last mic.
         good = isAlive() ? good + 1 : 0;
         if (good < 2) continue;
-        trace('mic-live', { attempt, after: Date.now() - openedAt, measured: hasSound() !== null });
+        trace('mic-live', { attempt, echoCancellation, after: Date.now() - openedAt, measured: hasSound() !== null });
         const track = opened.getAudioTracks()[0];
         track.onmute = track.onended = () => { if (mine === generation) onLost(); };
         return 'live';
       }
-      trace('mic-dead', { attempt, muted: opened.getAudioTracks()[0]?.muted, audio: ctx?.state ?? 'none' });
+      silent = !opened.getAudioTracks()[0]?.muted;
+      trace('mic-dead', { attempt, echoCancellation, muted: opened.getAudioTracks()[0]?.muted, audio: ctx?.state ?? 'none' });
       drop();
+      echoCancellation = !echoCancellation;
       await wait(RETRY_DELAY_MS);
       if (mine !== generation) return 'cancelled';
     }
-    return 'dead';
+    return silent ? 'silent' : 'dead';
   };
 
   return { prepare, open, close, release, isAlive, isOpen: () => stream !== null };

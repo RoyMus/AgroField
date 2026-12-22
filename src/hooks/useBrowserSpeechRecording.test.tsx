@@ -8,8 +8,9 @@ import { setReadBackEnabled } from '@/lib/voice/readBack';
 
 vi.mock('@/lib/voice/missLog', () => ({ logVoiceEvent: () => {} }));
 /** The silent speech that unlocks speaking: plays when allowed, ended by the test. */
-const unlock = vi.hoisted(() => ({ plays: false, end: () => {} }));
+const unlock = vi.hoisted(() => ({ plays: false, spoken: false, end: () => {} }));
 vi.mock('@/lib/voice/speak', () => ({
+  hasSpoken: () => unlock.spoken,
   unlockSpeech: (onDone: () => void) => { unlock.end = onDone; return unlock.plays; },
 }));
 
@@ -90,7 +91,7 @@ const run = async (fn: () => void) => { await act(async () => { fn(); }); };
 
 beforeEach(async () => {
   setReadBackEnabled(false);
-  unlock.plays = false;
+  unlock.plays = unlock.spoken = false;
   vi.useFakeTimers();
   FakeRecognition.instances = [];
   FakeRecognition.swallowNextStart = false;
@@ -472,7 +473,17 @@ describe('read-back on iOS', () => {
     }
   });
 
-  it('holds no mic with read-back off', async () => {
+  it('still checks the mic with read-back turned off, once the page has spoken', async () => {
+    unlock.spoken = true;
+    setReadBackEnabled(false);
+    await run(() => { hook.startRecording(); });
+    expect(FakeRecognition.instances).toHaveLength(0);
+    await settle(500);
+    expect(openMics()).toHaveLength(1);
+    expect(rec().running).toBe(true);
+  });
+
+  it('holds no mic with read-back off, if the page never spoke', async () => {
     setReadBackEnabled(false);
     await run(() => { hook.startRecording(); });
     await settle(500);
