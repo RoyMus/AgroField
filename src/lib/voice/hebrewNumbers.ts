@@ -370,6 +370,14 @@ const TRAILING_WORDS = new Set([
   'דקות', 'דקה', 'שניות', 'שעות', 'שעה', 'סמ', 'סנטימטר', 'מטר', 'מטרים', 'ממ', 'מל', 'מיליליטר',
   'יחידות', 'בערך', 'תודה', 'רבה', 'תודה רבה',
 ]);
+/**
+ * A single digit twice with nothing between ("שש שש"): 6 repeated, 66, or 6.6
+ * with the point unheard (field log). Not a number, so the user is asked again.
+ */
+const isRepeatedDigit = (words: string[]) =>
+  words.length === 2 && words[0] === words[1]
+  && (/^\d$/.test(words[0]) || HE_LEXICON[words[0]]?.kind === 'unit');
+
 const tidy = (text: string): string => {
   let t = normalizeHebrew(text)
     .replace(/[\u2026]/g, '.') // "…"
@@ -380,9 +388,11 @@ const tidy = (text: string): string => {
   const bare = (w: string) => w.replace(/^[.,!?…"]+|[.,!?…"]+$/g, '');
   while (words.length > 1 && LEADING_FILLERS.has(bare(words[0]))) words.shift();
   while (words.length > 1 && TRAILING_WORDS.has(bare(words[words.length - 1]))) words.pop();
-  // Said twice: "שבע שבע", "12. 12."
+  // Said twice: "12 12", "שבע. שבע.". Not when it may be a decimal: iPhones
+  // write "שש נקודה שש" as "שש. שש" (field log: pH 6.6 was saved as 6).
   const half = words.length / 2;
-  if (words.length % 2 === 0 && words.slice(0, half).map(bare).join(' ') === words.slice(half).map(bare).join(' ')) {
+  const isDecimal = /[.,]$/.test(words[half - 1] ?? '') && !/[.,]$/.test(words[words.length - 1]);
+  if (words.length % 2 === 0 && !isDecimal && !isRepeatedDigit(words) && words.slice(0, half).map(bare).join(' ') === words.slice(half).map(bare).join(' ')) {
     words.splice(half);
   }
   t = words.join(' ').replace(/[.,!?]+$/, '');

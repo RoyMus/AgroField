@@ -31,9 +31,14 @@ const START_TIMEOUT_MS = 1200;
 let active: ((result: SpeakResult) => void) | null = null;
 // The page has been allowed to speak (see unlockSpeech).
 let unlocked = false;
+// The page has spoken at all, even silently.
+let spoken = false;
 // Holding a reference stops Chrome from garbage-collecting the utterance
 // (a known cause of onend never firing).
 const speaking = new Set<SpeechSynthesisUtterance>();
+
+/** Has the page spoken since it was loaded? (On iOS that can leave the mic silent.) */
+export const hasSpoken = () => spoken;
 
 export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis' in window;
 
@@ -91,6 +96,7 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
     // "interrupted"/"canceled": another utterance or stopSpeaking() took over.
     finish(e.error === 'interrupted' || e.error === 'canceled' ? 'replaced' : 'failed');
   };
+  spoken = true;
   window.speechSynthesis.speak(utterance);
 };
 
@@ -100,18 +106,33 @@ export const stopSpeaking = () => {
   if (canSpeak()) window.speechSynthesis.cancel();
 };
 
+/** Longest the silent unlock utterance is taken to last. */
+const UNLOCK_DONE_MS = 1000;
+
 /**
  * iOS only lets a page speak after it has spoken from a tap: speak a silent
  * utterance from the mic tap. Once per page: this speech, played while the
  * mic was starting, left the new mic delivering only silence on an iPhone
- * (field log, voice mode turned off and on again).
+ * (field log, voice mode turned off and on again). onDone runs once it has
+ * played; returns whether it plays (false when already unlocked).
  */
-export const unlockSpeech = () => {
-  if (!canSpeak() || unlocked) return;
+export const unlockSpeech = (onDone?: () => void): boolean => {
+  if (!canSpeak() || unlocked) return false;
   unlocked = true;
   const u = new SpeechSynthesisUtterance(' ');
   u.volume = 0;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    onDone?.();
+  };
+  const timer = setTimeout(finish, UNLOCK_DONE_MS); // onend is not always delivered
+  u.onend = u.onerror = finish;
+  spoken = true;
   window.speechSynthesis.speak(u);
+  return true;
 };
 
 // Voices load asynchronously in some browsers; touch the list early.

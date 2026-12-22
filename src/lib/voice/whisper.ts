@@ -53,6 +53,9 @@ export const cleanTranscript = (
   // Whisper writes 1250 as "1,250"; the number parser would read 1.250.
   text = text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
   if (!/[\p{L}\p{N}]/u.test(text)) return null;
+  // Said twice, as two sentences ("שבע. שבע."): keep one. Without the final
+  // period, "שבע. שבע" would read as 7.7.
+  text = text.replace(/^(.+?)[.!?]\s+\1[.!?]$/u, '$1');
   // Whisper ends sentences with punctuation; a field value shouldn't have it.
   text = text.replace(/[.,!?;:\u2026\u05C3]+$/u, '').trim();
   if (HALLUCINATION_SET.has(normalizeForCompare(text))) return null;

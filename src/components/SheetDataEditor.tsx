@@ -2,10 +2,10 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useVoiceRecording, VoiceResult } from "@/hooks/useVoiceRecording";
 import { parseNumber } from "@/lib/voice/hebrewNumbers";
-import { speak, stopSpeaking, unlockSpeech } from "@/lib/voice/speak";
+import { speak, stopSpeaking } from "@/lib/voice/speak";
 import { isReadBackEnabled } from "@/lib/voice/readBack";
 import { isNumberColumn } from "@/lib/voice/numberColumn";
-import { logMiss } from "@/lib/voice/missLog";
+import { logMiss, logVoiceEvent } from "@/lib/voice/missLog";
 import { fetchColumnDecimals, patternForDecimals } from "@/lib/sheets/decimals";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { getData } from "@/hooks/getData";
@@ -475,23 +475,29 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const ttsWarnedRef = useRef(false);
   const readAloudIdRef = useRef(0);
   const readAloud = (text: string) => {
-    if (!isRecordingRef.current || !setMuted || !isReadBackEnabled()) return;
+    if (!isRecordingRef.current || !isReadBackEnabled()) return;
     const id = ++readAloudIdRef.current;
-    setMuted(true);
-    speak(text, {
-      lang: speechLang,
-      langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
-      onDone: (result) => {
-        // A replaced read-back leaves the mic to the one that replaced it.
-        if (result === 'replaced' && id !== readAloudIdRef.current) return;
-        setMuted(false);
-        if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
-        if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
-          ttsWarnedRef.current = true;
-          toast({ title: t('voice.ttsUnavailable'), description: t('voice.ttsUnavailableDesc') });
-        }
-      },
-    });
+    const say = () => {
+      // Replaced by a newer read-back, or voice mode ended, while waiting.
+      if (id !== readAloudIdRef.current || !isRecordingRef.current) return;
+      speak(text, {
+        lang: speechLang,
+        langPrefixes: ttsLangPrefix === 'he' ? ['he', 'iw'] : [ttsLangPrefix],
+        onDone: (result) => {
+          logVoiceEvent('spoke', { result });
+          // A replaced read-back leaves the mic to the one that replaced it.
+          if (id !== readAloudIdRef.current) return;
+          setMuted(false);
+          if (result !== 'failed') { ttsFailuresRef.current = 0; return; }
+          if (++ttsFailuresRef.current >= 2 && !ttsWarnedRef.current) {
+            ttsWarnedRef.current = true;
+            toast({ title: t('voice.ttsUnavailable'), description: t('voice.ttsUnavailableDesc') });
+          }
+        },
+      });
+    };
+    const released = setMuted(true);
+    if (released instanceof Promise) void released.then(say); else say();
   };
 
   // Set when a read-back already announced the next cell ("7.5, חנקה"), so
@@ -710,7 +716,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   // Without this, a blocked microphone or disabled Dictation on iOS fails silently.
   useEffect(() => {
     if (!recordingError) return;
-    const known = ['unsupported', 'not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported', 'stalled', 'no-input', 'transcribe-unavailable', 'signed-out', 'rate-limited', 'interrupted'];
+    const known = ['unsupported', 'not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported', 'stalled', 'no-input', 'transcribe-unavailable', 'signed-out', 'rate-limited', 'interrupted', 'mic-silent'];
     const key = known.includes(recordingError) ? recordingError : 'generic';
     toast({
       variant: 'destructive',
@@ -722,8 +728,6 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   const startVoiceRecording = async () => {
     if (!isRecording) {
       console.log('Starting voice recording...');
-      // Inside the tap: iOS only allows speech once the page has spoken from a gesture.
-      if (setMuted && isReadBackEnabled()) unlockSpeech();
       await startRecording();
       toast({
         title: t('editor.recordingStarted'),
@@ -862,7 +866,6 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
         isDraft={isDraft}
         isListening={isListening}
         isProcessing={isProcessing}
-        canReadBack={!!setMuted}
         lastHeard={lastHeard}
         onInputChange={handleInputChange}
         onChangeToRow={handleChangeToNewRow}

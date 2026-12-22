@@ -13,6 +13,8 @@ const voice = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   setBusy(b: boolean) { voice.busy = b; voice.listeners.forEach(l => l()); },
   muted: [] as boolean[],
+  /** What muting returns: the engine letting go of the audio. */
+  released: undefined as Promise<void> | undefined,
 }));
 vi.mock('@/hooks/useVoiceRecording', async () => {
   const { useSyncExternalStore } = await import('react');
@@ -28,7 +30,7 @@ vi.mock('@/hooks/useVoiceRecording', async () => {
     isHearingSpeech: useSyncExternalStore(subscribe, () => voice.busy),
     lastHeard: null,
     onResult: (cb: (r: VoiceResult) => void) => { voice.onResult = cb; },
-    setMuted: (m: boolean) => { voice.muted.push(m); },
+    setMuted: (m: boolean) => { voice.muted.push(m); return m ? voice.released : undefined; },
   }) };
 });
 /** Read-backs: recorded, and finished READ_MS after they start. */
@@ -44,7 +46,7 @@ vi.mock('@/lib/voice/speak', () => ({
 }));
 vi.mock('@/hooks/useGoogleDrive', () => ({ useGoogleDrive: () => ({ getAccessToken: async () => 'token' }) }));
 const misses = vi.hoisted(() => ({ logged: [] as unknown[] }));
-vi.mock('@/lib/voice/missLog', () => ({ logMiss: (m: unknown, sheet?: string) => { misses.logged.push({ ...(m as object), sheet }); } }));
+vi.mock('@/lib/voice/missLog', () => ({ logMiss: (m: unknown, sheet?: string) => { misses.logged.push({ ...(m as object), sheet }); }, logVoiceEvent: () => {} }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { functions: { invoke: async () => ({ data: null, error: null }) } } }));
 
 import '@/i18n';
@@ -148,6 +150,24 @@ describe('voice entry in number columns', () => {
     await flush(4000); // text waits for 3 s of silence
     expect(value(1, 8)).toBe('עלה צהוב');
     expect(misses.logged).toEqual([]);
+  });
+});
+
+describe('read-back', () => {
+  it('waits for the engine to let go of the audio, then listens again', async () => {
+    let release = () => {};
+    voice.released = new Promise<void>(r => { release = r; });
+    tts.spoken = []; voice.muted = [];
+    await say({ kind: 'number', value: '7' });
+    await flush(100);
+    expect(voice.muted).toEqual([true]);
+    expect(tts.spoken).toEqual([]);
+    release();
+    await flush(10);
+    expect(tts.spoken).toEqual(['7, מצב']);
+    await flush(READ_MS);
+    expect(voice.muted).toEqual([true, false]);
+    voice.released = undefined;
   });
 });
 
