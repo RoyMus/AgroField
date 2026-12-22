@@ -716,7 +716,7 @@ const SheetDataEditor = ({ sheetData, onSaveProgress, onSaveToNewSheet,handleSav
   // Without this, a blocked microphone or disabled Dictation on iOS fails silently.
   useEffect(() => {
     if (!recordingError) return;
-    const known = ['unsupported', 'not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported', 'stalled', 'no-input', 'transcribe-unavailable', 'signed-out', 'rate-limited', 'interrupted'];
+    const known = ['unsupported', 'not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported', 'stalled', 'no-input', 'transcribe-unavailable', 'signed-out', 'rate-limited', 'interrupted', 'mic-silent'];
     const key = known.includes(recordingError) ? recordingError : 'generic';
     toast({
       variant: 'destructive',

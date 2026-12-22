@@ -31,9 +31,14 @@ const START_TIMEOUT_MS = 1200;
 let active: ((result: SpeakResult) => void) | null = null;
 // The page has been allowed to speak (see unlockSpeech).
 let unlocked = false;
+// The page has spoken at all, even silently.
+let spoken = false;
 // Holding a reference stops Chrome from garbage-collecting the utterance
 // (a known cause of onend never firing).
 const speaking = new Set<SpeechSynthesisUtterance>();
+
+/** Has the page spoken since it was loaded? (On iOS that can leave the mic silent.) */
+export const hasSpoken = () => spoken;
 
 export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis' in window;
 
@@ -91,6 +96,7 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
     // "interrupted"/"canceled": another utterance or stopSpeaking() took over.
     finish(e.error === 'interrupted' || e.error === 'canceled' ? 'replaced' : 'failed');
   };
+  spoken = true;
   window.speechSynthesis.speak(utterance);
 };
 
@@ -124,6 +130,7 @@ export const unlockSpeech = (onDone?: () => void): boolean => {
   };
   const timer = setTimeout(finish, UNLOCK_DONE_MS); // onend is not always delivered
   u.onend = u.onerror = finish;
+  spoken = true;
   window.speechSynthesis.speak(u);
   return true;
 };
