@@ -42,8 +42,9 @@ export interface UseVoiceRecordingReturn {
   lastHeard: { text: string; at: number } | null;
   onResult: (callback: (result: VoiceResult) => void) => void;
   /**
-   * Mutes input while the app speaks (read-back), without touching the mic.
-   * Null when the engine can't do it safely (Web Speech): no read-back then.
+   * Mutes input while the app speaks (read-back). Muting may return a promise:
+   * speak only once it resolves (the browser's recognizer must have let go of
+   * the audio first).
    */
-  setMuted: ((muted: boolean) => void) | null;
+  setMuted: (muted: boolean) => void | Promise<void>;
 }

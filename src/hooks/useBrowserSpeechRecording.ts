@@ -1,5 +1,9 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { classifyTranscript, joinSegments, Segment } from '@/lib/voice/classify';
+import { createLiveMic } from '@/lib/voice/liveMic';
+import { isReadBackEnabled } from '@/lib/voice/readBack';
+import { unlockSpeech } from '@/lib/voice/speak';
+import { logVoiceEvent } from '@/lib/voice/missLog';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
 /*
@@ -10,11 +14,15 @@ import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from 
  * its transcript is delivered when it ends, and the next session starts a
  * moment later.
  *
- * The app never stops or aborts a working session (no read-back, no early
- * acceptance, no pausing): on iOS Safari, interrupting sessions and switching
- * audio is what left the mic deaf. The only exceptions are the user turning
- * voice mode off, and a watchdog that replaces a session that never starts
- * or reports nothing for a long time.
+ * The app never stops or aborts a working session, except when the user turns
+ * voice mode off, around a read-back, and for a watchdog that replaces a
+ * session that never starts or reports nothing for a long time.
+ *
+ * Read-back: the session ends and the mic is let go before the app speaks
+ * (setMuted(true) resolves then), and a fresh session starts afterwards. On
+ * iOS that session starts only on top of a mic checked to deliver sound (see
+ * liveMic.ts), and a mic that goes dead later is replaced. With read-back off,
+ * iOS uses neither: nothing disturbs the recognizer then.
  */
 
 // Errors after which retrying is pointless.
@@ -35,6 +43,15 @@ const SILENCE_TIMEOUT_MS = 30000;
 // split one phrase into several final segments: "אחת." + "שלוש").
 const PHRASE_PAUSE_MS = 1200;
 const FINAL_SETTLE_MS = 600;
+// Read-back: wait at most this long for the session to end, then a little more
+// before speaking; and this long after speaking before listening again.
+const RELEASE_TIMEOUT_MS = 800;
+const SPEAK_AFTER_RELEASE_MS = 150;
+const LISTEN_AFTER_SPEECH_MS = 150;
+// A held mic without sound for this long is replaced; after this many in a row
+// with nothing recognized in between, voice mode stops and asks for a tap.
+const DEAD_MIC_MS = 2000;
+const MAX_MIC_LOSSES = 3;
 // A session shorter than this "ended instantly".
 const QUICK_END_MS = 500;
 // Instant ends in a row, before anything was recognized, before giving up
@@ -96,9 +113,18 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     emptySessions: 0,
     transientErrors: 0,
     restartTimer: null as ReturnType<typeof setTimeout> | null,
+    muted: false,       // the app is speaking
+    released: null as Promise<void> | null, // resolves when the app may speak
+    holdMic: false,     // iOS with read-back: listen only on a checked mic
+    opening: false,     // that mic is being opened
+    aliveAt: 0,         // the held mic last had sound
+    micLosses: 0,
+    run: 0,             // counts taps on the mic
   }).current;
 
   const ctl = useMemo(() => {
+    const mic = createLiveMic(logVoiceEvent);
+
     const clearRestart = () => {
       if (s.restartTimer) clearTimeout(s.restartTimer);
       s.restartTimer = null;
@@ -127,6 +153,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       s.wanted = false;
       clearRestart();
       kill();
+      mic.release();
       setIsRecording(false);
       setError(code);
     };
@@ -189,7 +216,8 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     const startSession = () => {
       clearRestart();
-      if (!s.wanted || s.rec) return;
+      if (!s.wanted || s.rec || s.muted || s.opening) return;
+      if (s.holdMic && !mic.isOpen()) { void openMicAndListen(); return; }
       const Ctor = getRecognitionCtor();
       if (!Ctor) return fail('unsupported');
 
@@ -222,6 +250,7 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
         s.everWorked = true;
         s.emptySessions = 0;
         s.transientErrors = 0;
+        s.micLosses = 0;
         // Keep every segment (resultIndex is unreliable on iOS); all of them
         // are delivered together when the session ends.
         const segments: Segment[] = [];
@@ -273,9 +302,72 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       }
     };
 
+    /** iOS with read-back: listens once a fresh mic is known to deliver sound. */
+    const openMicAndListen = async () => {
+      s.opening = true;
+      const result = await mic.open(() => micLost('muted'));
+      if (result === 'cancelled') return; // whoever cancelled it goes on
+      s.opening = false;
+      if (!s.wanted || s.muted) return;
+      if (result === 'denied') return fail('not-allowed');
+      if (result === 'dead') return fail('interrupted');
+      s.aliveAt = Date.now();
+      startSession();
+    };
+
+    /** The held mic stopped delivering sound: the recognizer hears nothing either. */
+    const micLost = (why: string) => {
+      if (!s.wanted || s.muted || s.opening) return;
+      logVoiceEvent('mic-lost', { why });
+      deliverPending(); // may start a read-back, which opens a fresh mic itself
+      if (!s.wanted || s.muted) return;
+      kill();
+      mic.close();
+      if (++s.micLosses > MAX_MIC_LOSSES) return fail('interrupted');
+      startSession();
+    };
+
+    /**
+     * Stops listening while the app speaks. Muting resolves once the
+     * recognizer and the mic are let go: speak only then.
+     */
+    const setMuted = (muted: boolean): void | Promise<void> => {
+      if (muted === s.muted) return s.released ?? undefined;
+      s.muted = muted;
+      clearRestart();
+      if (!muted) {
+        // Before the release was over: what it was about to close is closed now.
+        if (s.released) { s.released = null; mic.close(); }
+        if (s.wanted) scheduleRestart(LISTEN_AFTER_SPEECH_MS);
+        return;
+      }
+      // Turned on while voice mode runs: hold a mic from here on.
+      s.holdMic = shouldUseContinuousMode();
+      if (s.holdMic) mic.prepare();
+      const rec = s.rec;
+      kill();
+      s.opening = false;
+      const released = new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          if (rec) rec.onend = rec.onerror = null;
+          if (s.released === released) mic.close();
+          setTimeout(() => { if (s.released === released) s.released = null; resolve(); }, SPEAK_AFTER_RELEASE_MS);
+        };
+        const timer = setTimeout(finish, rec ? RELEASE_TIMEOUT_MS : 0);
+        if (rec) rec.onend = rec.onerror = finish;
+      });
+      s.released = released;
+      return released;
+    };
+
     /** Safety net: replaces a session that never started or went quiet for long. */
     const watchdog = () => {
-      if (!s.wanted) return;
+      if (!s.wanted || s.muted || s.opening) return;
+      if (s.holdMic && mic.isOpen()) {
+        if (mic.isAlive()) s.aliveAt = Date.now();
+        else if (Date.now() - s.aliveAt > DEAD_MIC_MS) return micLost('silent');
+      }
       if (!s.rec) {
         if (!s.restartTimer) startSession();
         return;
@@ -299,10 +391,18 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
       }
       clearRestart();
       kill();
-      Object.assign(s, { wanted: true, everWorked: false, quickEnds: 0, emptySessions: 0, transientErrors: 0 });
+      Object.assign(s, { wanted: true, muted: false, released: null, opening: false, micLosses: 0, everWorked: false, quickEnds: 0, emptySessions: 0, transientErrors: 0 });
       setIsRecording(true);
-      // start() must run synchronously in the tap handler (iOS needs the user
-      // gesture), so check the microphone permission alongside it.
+      s.holdMic = shouldUseContinuousMode() && isReadBackEnabled();
+      if (s.holdMic) mic.prepare(); else mic.release();
+      logVoiceEvent('voice-on', { holdMic: s.holdMic });
+      // iOS only lets the page speak after it spoke from a tap. Listen once
+      // that has played: it would interrupt the mic like any speech.
+      if (isReadBackEnabled()) {
+        const run = ++s.run;
+        if (unlockSpeech(() => { if (s.run === run) setMuted(false); })) s.muted = true;
+      }
+      // Start in the tap where possible; check the permission alongside.
       navigator.permissions?.query({ name: 'microphone' as PermissionName })
         .then(status => { if (status.state === 'denied' && s.wanted && !s.everWorked) fail('not-allowed'); })
         .catch(() => { /* Permissions API or 'microphone' not supported */ });
@@ -311,12 +411,15 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
 
     const stop = () => {
       s.wanted = false;
+      s.run++;
+      s.muted = s.opening = false;
       clearRestart();
       kill();
+      mic.release();
       setIsRecording(false);
     };
 
-    return { start, stop, watchdog };
+    return { start, stop, watchdog, setMuted };
   }, [s]);
 
   useEffect(() => {
@@ -346,7 +449,6 @@ export const useBrowserSpeechRecording = (config: VoiceRecordingConfig): UseVoic
     lastHeard,
     isProcessing: false,
     onResult,
-    // Speaking while this engine listens is what left iOS deaf: no read-back.
-    setMuted: null,
+    setMuted: ctl.setMuted,
   };
 };

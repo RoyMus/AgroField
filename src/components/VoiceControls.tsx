@@ -14,8 +14,6 @@ interface VoiceControlsProps {
   isListening?: boolean;
   /** An utterance is being transcribed (Whisper engine). */
   isProcessing?: boolean;
-  /** The engine can read values aloud: show the read-back toggle. */
-  canReadBack?: boolean;
   lastHeard?: { text: string; at: number } | null;
   onStartRecording: () => Promise<void>;
   onStopRecording: () => Promise<void>;
@@ -23,7 +21,7 @@ interface VoiceControlsProps {
 
 const LAST_HEARD_VISIBLE_MS = 4000;
 
-const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, isProcessing, canReadBack, lastHeard, onStartRecording, onStopRecording }: VoiceControlsProps) => {
+const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, isProcessing, lastHeard, onStartRecording, onStopRecording }: VoiceControlsProps) => {
   const { t } = useTranslation();
   const phrases: string[] = t('voice.examples', { returnObjects: true }) as string[];
   const [currentExample, setCurrentExample] = useState(phrases[0]);
@@ -98,18 +96,16 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
           </div>
         )}
 
-        {canReadBack && (
-          <button
-            type="button"
-            onClick={() => setReadBackEnabled(!readBack)}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
-              readBack ? 'border-gray-300 text-gray-600' : 'border-amber-300 bg-amber-50 text-amber-700'
-            }`}
-          >
-            {readBack ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            {readBack ? t('voice.readBackOn') : t('voice.readBackOff')}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setReadBackEnabled(!readBack)}
+          className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
+            readBack ? 'border-gray-300 text-gray-600' : 'border-amber-300 bg-amber-50 text-amber-700'
+          }`}
+        >
+          {readBack ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+          {readBack ? t('voice.readBackOn') : t('voice.readBackOff')}
+        </button>
 
         {isRecording && (
           <div className="flex items-center gap-2 text-sm font-medium">

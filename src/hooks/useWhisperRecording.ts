@@ -3,6 +3,8 @@ import type { MicVAD } from '@ricky0123/vad-web';
 import { classifyTranscript } from '@/lib/voice/classify';
 import { matchCommand, tokenize } from '@/lib/voice/commands';
 import { cleanTranscript, transcribe, TranscribeError, SAMPLE_RATE } from '@/lib/voice/whisper';
+import { isReadBackEnabled } from '@/lib/voice/readBack';
+import { unlockSpeech } from '@/lib/voice/speak';
 import type { VoiceRecordingConfig, VoiceResult, UseVoiceRecordingReturn } from '@/lib/voice/types';
 
 /*
@@ -378,6 +380,8 @@ export const useWhisperRecording = (config: VoiceRecordingConfig): UseVoiceRecor
         setError('unsupported');
         return;
       }
+      // Inside the tap: iOS only lets the page speak after that.
+      if (isReadBackEnabled()) unlockSpeech();
       clearRelease();
       s.wanted = true;
       s.failures = 0;

@@ -34,7 +34,7 @@ const deviceId = () => {
   }
 };
 
-const queue: (Miss & { engine: string; at: string })[] = [];
+const queue: Record<string, unknown>[] = [];
 let pageId = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -60,6 +60,15 @@ const send = () => {
 export const logMiss = (miss: Miss, sheetId?: string) => {
   if (sheetId) pageId = sheetId;
   queue.push({ ...miss, engine: getEngineChoice(), at: new Date().toISOString() });
+  if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
+};
+
+/**
+ * Diagnostics for read-back with the iPhone's own recognizer: what the mic and
+ * the recognizer do. Remove once it has proven itself in the field.
+ */
+export const logVoiceEvent = (event: string, detail: Record<string, unknown> = {}) => {
+  queue.push({ event, ...detail, engine: getEngineChoice(), at: new Date().toISOString() });
   if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
 };
 
