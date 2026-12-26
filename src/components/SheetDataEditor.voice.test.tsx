@@ -9,16 +9,11 @@ import type { VoiceResult } from '@/lib/voice/types';
 /** The voice engine, driven by the test: results are handed in directly. */
 const voice = vi.hoisted(() => ({
   onResult: null as ((r: VoiceResult) => void) | null,
-  busy: false,
-  listeners: new Set<() => void>(),
-  setBusy(b: boolean) { voice.busy = b; voice.listeners.forEach(l => l()); },
   muted: [] as boolean[],
   /** What muting returns: the engine letting go of the audio. */
   released: undefined as Promise<void> | undefined,
 }));
-vi.mock('@/hooks/useVoiceRecording', async () => {
-  const { useSyncExternalStore } = await import('react');
-  const subscribe = (l: () => void) => { voice.listeners.add(l); return () => { voice.listeners.delete(l); }; };
+vi.mock('@/hooks/useVoiceRecording', () => {
   return { useVoiceRecording: () => ({
     isRecording: true,
     startRecording: async () => {},
@@ -26,8 +21,6 @@ vi.mock('@/hooks/useVoiceRecording', async () => {
     error: null,
     interim: '',
     isListening: true,
-    isProcessing: false,
-    isHearingSpeech: useSyncExternalStore(subscribe, () => voice.busy),
     lastHeard: null,
     onResult: (cb: (r: VoiceResult) => void) => { voice.onResult = cb; },
     setMuted: (m: boolean) => { voice.muted.push(m); return m ? voice.released : undefined; },
@@ -92,8 +85,6 @@ beforeEach(async () => {
   fetchMock.mockClear();
   localStorage.setItem('agrofield_language', 'he');
   tts.spoken = [];
-  voice.busy = false;
-  voice.listeners.clear();
   voice.muted = [];
   saves = 0;
   misses.logged = [];
