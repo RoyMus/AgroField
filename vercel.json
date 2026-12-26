@@ -1,5 +1,5 @@
 {
     "rewrites": [
-        {"source": "/((?!assets/|vad/).*)", "destination": "/"}
+        {"source": "/((?!assets/).*)", "destination": "/"}
     ]
 }

@@ -1,14 +1,13 @@
 /**
  * Logs what voice input heard but could not use as a number, and what it
- * heard for each number it wrote, so misheard numbers can be studied and fixed. Only the transcript text and where it
- * was said are sent (never audio), to the voice_logs table, which the app
+ * heard for each number it wrote, so misheard numbers can be studied and
+ * fixed. Only the transcript text and where it was said are sent (never audio), to the voice_logs table, which the app
  * can write to but not read back. Entries are sent in small batches.
  */
 import { supabase } from '@/integrations/supabase/client';
-import { getEngineChoice } from './engineChoice';
 
 export interface Miss {
-  /** What the speech server returned. */
+  /** What the recognizer returned. */
   heard: string;
   /** The column's header. */
   column: string;
@@ -59,7 +58,7 @@ const send = () => {
 /** Records a miss; sent a few seconds later, or when the page is hidden. */
 export const logMiss = (miss: Miss, sheetId?: string) => {
   if (sheetId) pageId = sheetId;
-  queue.push({ ...miss, engine: getEngineChoice(), at: new Date().toISOString() });
+  queue.push({ ...miss, at: new Date().toISOString() });
   if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
 };
 
@@ -68,7 +67,7 @@ export const logMiss = (miss: Miss, sheetId?: string) => {
  * the recognizer do. Remove once it has proven itself in the field.
  */
 export const logVoiceEvent = (event: string, detail: Record<string, unknown> = {}) => {
-  queue.push({ event, ...detail, engine: getEngineChoice(), at: new Date().toISOString() });
+  queue.push({ event, ...detail, at: new Date().toISOString() });
   if (!timer) timer = setTimeout(send, SEND_AFTER_MS);
 };
 

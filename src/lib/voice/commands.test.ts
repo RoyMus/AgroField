@@ -86,7 +86,7 @@ describe('joinSegments (iOS splits one utterance into several results)', () => {
   });
 });
 
-describe('near misses of skip/back (Whisper returns a single guess)', () => {
+describe('near misses of skip/back', () => {
   it.each([
     ['דלק', 'skip'], ['דג', 'skip'], ['תדלג', 'skip'], ['לדלג', 'skip'], ['ודלג', 'skip'], ['דלגי', 'skip'],
     ['חזר', 'back'], ['תחזור', 'back'], ['לחזור', 'back'], ['אחור', 'back'], ['אחורא', 'back'],

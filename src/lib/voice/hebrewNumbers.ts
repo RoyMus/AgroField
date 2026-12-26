@@ -63,7 +63,7 @@ add(['רבעי', 'רבעים'], { kind: 'quarters' });
 add(['נקודה', 'פסיק'], { kind: 'decimal' });
 add(['מינוס'], { kind: 'minus' });
 
-// Number words as Whisper sometimes mishears them: real words that sound
+// Number words as they are sometimes misheard: real words that sound
 // like the number. In a data-entry field the number is the likelier meaning.
 add(['מה', 'מא', 'מהיה', 'מאיה', 'מיאה', 'מהא', 'מאא'], { kind: 'add', value: 100 });                          // מאה
 add(['מתאים', 'מתיים', 'מאטיים', 'מתאיים', 'מטאים'], { kind: 'add', value: 200 }); // מאתיים
@@ -76,7 +76,7 @@ add(['תישע'], { kind: 'unit', value: 9 });                               // 
 add(['תישעים'], { kind: 'add', value: 90 });                             // תשעים
 add(['נקודא', 'נקדה'], { kind: 'decimal' });                              // נקודה
 
-// Number words Whisper splits in two ("מה אתיים" for מאתיים).
+// Number words sometimes split in two ("מה אתיים" for מאתיים).
 const SPLIT_WORDS: [RegExp, string][] = [
   [/(^|\s)(ו?)מ[הא] ?(אתיים|אתים|תיים)(?=\s|$)/g, '$1$2מאתיים'],
 ];
@@ -86,7 +86,7 @@ const joinSplitWords = (text: string) =>
 type Token = Lex | { kind: 'digits'; text: string };
 
 /*
- * Matching by sound: Whisper often writes a number as a word that sounds
+ * Matching by sound: a recognizer often writes a number as a word that sounds
  * like it (מתאים for מאתיים, אשר for עשר, שיש for שש). A word's skeleton
  * keeps only its consonants, with letters that sound alike merged; a word
  * whose skeleton is that of exactly one number word is read as that number.
@@ -248,7 +248,7 @@ const tokenizeHebrew = (text: string): Token[] | null => {
     return lookupHebrew(word);
   });
   const unknown = new Map<number, string>();
-  // Whisper splits a number word in two ("מתי אם" for מאתיים): join
+  // A number word may come split in two ("מתי אם" for מאתיים): join
   // neighbours that are no number words on their own.
   const joined: (Token | undefined)[] = [];
   for (let i = 0; i < words.length; i++) {
@@ -360,7 +360,7 @@ const formatNumber = (n: number): string =>
   Number.isInteger(n) ? String(n) : String(parseFloat(n.toFixed(6)));
 
 /*
- * What Whisper adds around a spoken number, removed before parsing:
+ * What a recognizer adds around a spoken number, removed before parsing:
  * hesitation before it ("אה, שבע"), a unit after it ("12 אחוז"), the
  * subtitle sign-off it invents ("שבע. תודה."), and the number said twice.
  */

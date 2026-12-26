@@ -31,7 +31,7 @@ export const tokenize = (text: string): string[] =>
   text.split(/\s+/).map(normalizeWord).filter(Boolean);
 
 /*
- * Near misses. Whisper returns a single guess, so a slightly misheard
+ * Near misses. A slightly misheard
  * command would otherwise be typed into the cell. A one-word utterance
  * counts as a command when:
  * - it sounds like a command word: same consonant skeleton (at least three

@@ -10,8 +10,6 @@ interface SpeakOptions {
   lang: string;
   /** Voice language prefixes to fall back to, e.g. ["he", "iw"]. */
   langPrefixes: string[];
-  /** Called once speech has actually started. */
-  onStart?: () => void;
   /**
    * Called exactly once: 'played' (ended or timed out while speaking),
    * 'failed' (never started or errored) or 'replaced' (another speak() or
@@ -51,7 +49,7 @@ const pickVoice = (lang: string, prefixes: string[]) => {
 };
 
 /** Speaks text, replacing anything still being spoken. */
-export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: SpeakOptions) => {
+export const speak = (text: string, { lang, langPrefixes, onDone }: SpeakOptions) => {
   // Settle the previous utterance (its end/error events are not always delivered).
   active?.('replaced');
   if (!canSpeak() || !text.trim()) {
@@ -90,7 +88,7 @@ export const speak = (text: string, { lang, langPrefixes, onStart, onDone }: Spe
   // Generous bound on speaking time, in case onend never comes.
   const safetyTimer = setTimeout(() => finish('played'), 5000 + text.length * 150);
 
-  utterance.onstart = () => { started = true; onStart?.(); };
+  utterance.onstart = () => { started = true; };
   utterance.onend = () => finish('played');
   utterance.onerror = (e) => {
     // "interrupted"/"canceled": another utterance or stopSpeaking() took over.

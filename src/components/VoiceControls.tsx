@@ -4,16 +4,12 @@ import { Mic, Square, Volume2, VolumeX } from "lucide-react";
 import { useReadBack, setReadBackEnabled } from "@/lib/voice/readBack";
 import { useState, useEffect } from "react";
 import { useTranslation } from 'react-i18next';
-import { useEngineChoice, setEngineChoice, type VoiceEngine } from "@/lib/voice/engineChoice";
-import { canChooseEngine } from "@/hooks/useVoiceRecording";
 
 interface VoiceControlsProps {
   isRecording: boolean;
   interimTranscript?: string;
   isDraft?: boolean;
   isListening?: boolean;
-  /** An utterance is being transcribed (Whisper engine). */
-  isProcessing?: boolean;
   lastHeard?: { text: string; at: number } | null;
   onStartRecording: () => Promise<void>;
   onStopRecording: () => Promise<void>;
@@ -21,17 +17,12 @@ interface VoiceControlsProps {
 
 const LAST_HEARD_VISIBLE_MS = 4000;
 
-const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, isProcessing, lastHeard, onStartRecording, onStopRecording }: VoiceControlsProps) => {
+const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, lastHeard, onStartRecording, onStopRecording }: VoiceControlsProps) => {
   const { t } = useTranslation();
   const phrases: string[] = t('voice.examples', { returnObjects: true }) as string[];
   const [currentExample, setCurrentExample] = useState(phrases[0]);
   const [showLastHeard, setShowLastHeard] = useState(false);
   const readBack = useReadBack();
-  const engine = useEngineChoice();
-  const engines: { id: VoiceEngine; label: string }[] = [
-    { id: 'whisper', label: 'Whisper' },
-    { id: 'browser', label: t('voice.engineBrowser') },
-  ];
 
   // Briefly show what was heard so misrecognitions are visible
   useEffect(() => {
@@ -76,26 +67,6 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
           )}
         </Button>
 
-        {!isRecording && canChooseEngine() && (
-          <div className="flex items-center gap-2 text-xs text-gray-600">
-            <span>{t('voice.engine')}</span>
-            <div role="radiogroup" aria-label={t('voice.engine')} className="flex rounded-full border border-gray-300 overflow-hidden">
-              {engines.map(e => (
-                <button
-                  key={e.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={engine === e.id}
-                  onClick={() => setEngineChoice(e.id)}
-                  className={`px-3 py-1 ${engine === e.id ? 'bg-blue-500 text-white' : 'bg-white text-gray-600'}`}
-                >
-                  {e.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         <button
           type="button"
           onClick={() => setReadBackEnabled(!readBack)}
@@ -120,13 +91,7 @@ const VoiceControls = ({ isRecording, interimTranscript, isDraft, isListening, i
           </div>
         )}
 
-        {isRecording && isProcessing && !interimTranscript && (
-          <div className="text-center text-gray-400 italic text-sm max-w-xs">
-            {t('voice.processing')}
-          </div>
-        )}
-
-        {isRecording && !interimTranscript && !isProcessing && showLastHeard && lastHeard && (
+        {isRecording && !interimTranscript && showLastHeard && lastHeard && (
           <div className="text-center text-gray-600 text-sm max-w-xs" dir="auto">
             {t('voice.heard')}: <span className="font-semibold">{lastHeard.text}</span>
           </div>

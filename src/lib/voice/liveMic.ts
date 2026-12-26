@@ -18,20 +18,6 @@ const LIVE_TIMEOUT_MS = 1200;
 const RETRY_DELAY_MS = 300;
 const MAX_TRIES = 4;
 
-const CHECK_KEY = 'voiceMicCheck';
-/**
- * Field-test switch: "?mic=simple" goes by the mic's muted state alone, with
- * no Web Audio; "?mic=check" (the default) also measures the sound. Kept on
- * the device.
- */
-const measuresSound = (() => {
-  try {
-    const asked = new URLSearchParams(location.search).get('mic');
-    if (asked === 'simple' || asked === 'check') localStorage.setItem(CHECK_KEY, asked);
-    return localStorage.getItem(CHECK_KEY) !== 'simple';
-  } catch { return true; }
-})();
-
 const wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
 /** 'silent': the mic opens but delivers no sound, whatever is tried. */
@@ -54,7 +40,7 @@ export const createLiveMic = (trace: Trace = () => {}) => {
 
   /** Call inside a tap: iOS lets Web Audio run only from a gesture. */
   const prepare = () => {
-    if (!measuresSound || ctx) return;
+    if (ctx) return;
     try {
       ctx = new AudioContext();
       void ctx.resume().catch(() => {});

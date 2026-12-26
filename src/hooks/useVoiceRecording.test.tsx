@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import { useBrowserSpeechRecording as useVoiceRecording } from './useBrowserSpeechRecording';
+import { useVoiceRecording } from './useVoiceRecording';
 import type { VoiceRecordingConfig } from '@/lib/voice/types';
 import { setReadBackEnabled } from '@/lib/voice/readBack';
 
